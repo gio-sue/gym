@@ -12,7 +12,7 @@
 
 const SI = 'sì', NO = 'no';
 // Numero di versione mostrato nelle Impostazioni: va cambiato insieme a VERSIONE in sw.js.
-const VERSIONE_APP = 17;
+const VERSIONE_APP = 18;
 
 // Le colonne di ogni scheda del foglio: sono il «contratto», non vanno cambiate.
 const COLONNE = {
@@ -197,12 +197,6 @@ function leggiUno(store, k) {
     r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
   });
 }
-function contaCoda() {
-  return new Promise((ok, ko) => {
-    const r = idb.transaction('coda').objectStore('coda').count();
-    r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
-  });
-}
 // Scrive in una sola transazione: o tutto o niente.
 function scriviIn(operazioni) {
   return new Promise((ok, ko) => {
@@ -221,7 +215,16 @@ function scriviIn(operazioni) {
 const D = {};               // D.Esercizi = Map(id -> riga), ecc.
 SCHEDE.forEach(s => { D[s] = new Map(); });
 const meta = {};            // url, token, cursore, ultimoInvio, ultimoErrore, ...
+// Copia in memoria della coda di invio (k -> elemento), sempre allineata all'archivio «coda» di IndexedDB.
+const CODA = new Map();
 let codaQuante = 0;
+function aggiornaContoCoda() { codaQuante = CODA.size; }
+/** Ora (in millisecondi) in cui è entrata in coda la modifica più vecchia non ancora inviata. */
+function codaDal() {
+  let prima = 0;
+  CODA.forEach(e => { const t = e.t || parseInt(String(e.v), 10) || 0; if (t && (!prima || t < prima)) prima = t; });
+  return prima;
+}
 let contatoreVersione = 0;
 let versioneDati = 0;       // cambia a ogni modifica: serve a rifare gli indici
 
@@ -270,20 +273,30 @@ function soloSchema(scheda, r) {
 function salva(...coppie) { return salvaLista(coppie); }
 async function salvaLista(coppie) {
   const adesso = ora();
-  const operazioni = [];
+  const operazioni = [], elementi = [];
   coppie.forEach(([scheda, r]) => {
     r.aggiornato_il = adesso;
     D[scheda].set(r.id, r);
     const k = scheda + '|' + r.id;
     const copia = soloSchema(scheda, r);
+    const t = Date.now();
+    const vecchio = CODA.get(k);
+    // t = quando la riga è entrata in coda (resta quella della prima modifica non ancora inviata).
+    const el = { k, scheda, riga: copia, v: t + '-' + (contatoreVersione++), t: vecchio && vecchio.t ? vecchio.t : t };
     operazioni.push(['righe', 'put', { k, scheda, riga: copia }]);
-    operazioni.push(['coda', 'put', { k, scheda, riga: copia, v: Date.now() + '-' + (contatoreVersione++) }]);
+    operazioni.push(['coda', 'put', el]);
+    elementi.push(el);
   });
   versioneDati++;
   await scriviIn(operazioni);
-  codaQuante = await contaCoda();
+  elementi.forEach(el => CODA.set(el.k, el));
+  aggiornaContoCoda();
   aggiornaStatoSync();
-  programmaSync();
+  programmaCopia();
+  // Si invia subito a fine esercizio (tutte le serie spuntate), a pausa e a fine sessione; altrimenti si aspetta.
+  const subito = coppie.some(([sc, r]) => (sc === 'Sessioni' && (r.fine || r.pausa_dal)) ||
+    (sc === 'Serie' && r.fatta === SI && r.sessione_esercizio_id && serieDi(r.sessione_esercizio_id).every(x => x.fatta === SI)));
+  if (subito) programmaSync(0); else programmaSync();
 }
 
 async function salvaMeta(chiave, valore) {
@@ -299,58 +312,232 @@ async function caricaTutto() {
     D[scheda].set(r.id, r);
   });
   (await tutti('meta')).forEach(({ chiave, valore }) => { meta[chiave] = valore; });
-  codaQuante = await contaCoda();
+  CODA.clear();
+  (await tutti('coda')).forEach(e => CODA.set(e.k, e));
+  aggiornaContoCoda();
   versioneDati++;
+}
+
+/* ======================= Copia di sicurezza e registro tecnico =======================
+ * Chrome può svuotare la memoria del sito (IndexedDB) se non è «protetta». Per non perdere la seduta
+ * e le impostazioni si tiene una seconda copia piccola in localStorage: indirizzo, token, seduta in corso
+ * e modifiche non inviate. Se un giorno IndexedDB si trova vuoto, all'avvio si riparte da qui.
+ * (Se Chrome cancella *tutti* i dati del sito, va via anche questa: resta il foglio.) */
+const CHIAVE_COPIA = 'gym:copia', CHIAVE_REGISTRO = 'gym:registro';
+const MAX_COPIA = 1500000; // caratteri, circa 1,5 MB: localStorage ne tiene circa 5
+function lsLeggi(k) { try { const t = localStorage.getItem(k); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+function lsScrivi(k, testo) { try { localStorage.setItem(k, testo); return true; } catch (e) { return false; } }
+
+let registro = [];
+// Unisce il registro di localStorage, quello di IndexedDB e quello in memoria (ogni voce inizia con data e ora).
+function caricaRegistro() {
+  const voci = [...(lsLeggi(CHIAVE_REGISTRO) || []), ...(meta.registro || []), ...registro];
+  registro = [...new Set(voci)].sort().slice(-30);
+}
+/** Un evento nel registro tecnico (ultimi 30), in localStorage e in IndexedDB. */
+function registra(testo) {
+  registro.push(ora() + ' · ' + testo);
+  registro = registro.slice(-30);
+  lsScrivi(CHIAVE_REGISTRO, JSON.stringify(registro));
+  if (idb) salvaMeta('registro', registro).catch(() => {});
+}
+
+let attesaCopia = null;
+function programmaCopia() { clearTimeout(attesaCopia); attesaCopia = setTimeout(scriviCopia, 1000); }
+function righeSeduta() {
+  const sess = sessioneInCorso();
+  if (!sess) return [];
+  const out = [['Sessioni', sess]];
+  eserciziDi(sess.id).forEach(se => { out.push(['SessioniEsercizi', se]); serieDi(se.id).forEach(s => out.push(['Serie', s])); });
+  return out.map(([sc, r]) => [sc, soloSchema(sc, r)]);
+}
+function scriviCopia() {
+  clearTimeout(attesaCopia);
+  const seduta = righeSeduta();
+  const base = {
+    scritta: ora(), versione: VERSIONE_APP, url: meta.url || '', token: meta.token || '',
+    righeTotali: SCHEDE.reduce((t, s) => t + D[s].size, 0), seduta,
+  };
+  let coda = [...CODA.values()].map(e => ({ k: e.k, scheda: e.scheda, riga: e.riga, t: e.t || parseInt(String(e.v), 10) || Date.now() }));
+  let testo = JSON.stringify(Object.assign({}, base, { coda, codaTotale: coda.length }));
+  if (testo.length > MAX_COPIA) {
+    // Coda troppo grande (per esempio dopo l'importazione da Strong): si tengono la seduta e il Diario di oggi.
+    const idSeduta = new Set(seduta.map(([sc, r]) => sc + '|' + r.id));
+    const oggi = ora().slice(0, 10);
+    coda = coda.filter(e => idSeduta.has(e.k) || (SCHEDE_DIARIO.includes(e.scheda) && e.riga.giorno === oggi));
+    testo = JSON.stringify(Object.assign({}, base, { coda, codaTotale: CODA.size, parziale: true }));
+  }
+  if (!lsScrivi(CHIAVE_COPIA, testo)) lsScrivi(CHIAVE_COPIA, JSON.stringify(Object.assign({}, base, { seduta: [], coda: [], codaTotale: CODA.size, parziale: true })));
+}
+
+/** All'avvio: se IndexedDB è stato svuotato (o mancano indirizzo e token) ma la copia c'è, si ripristina. */
+async function ripristinaSeServe() {
+  const copia = lsLeggi(CHIAVE_COPIA);
+  const righeLocali = SCHEDE.reduce((t, s) => t + D[s].size, 0);
+  registra(`avvio v${VERSIONE_APP}: ${righeLocali} righe, ${CODA.size} in coda, copia ${copia ? 'del ' + copia.scritta : 'assente'}`);
+  if (!copia) return;
+  const svuotata = righeLocali === 0 && (copia.righeTotali > 0 || (copia.coda || []).length > 0);
+  const mancaImp = (!meta.url && copia.url) || (!meta.token && copia.token);
+  if (!svuotata && !mancaImp) return;
+  if (svuotata) registra(`MEMORIA SVUOTATA: IndexedDB vuoto, la copia del ${copia.scritta} aveva ${copia.righeTotali} righe`);
+  else registra('impostazioni del ponte mancanti: riprese dalla copia');
+  if (!meta.url && copia.url) await salvaMeta('url', copia.url);
+  if (!meta.token && copia.token) await salvaMeta('token', copia.token);
+  if (!svuotata) return;
+  // Seduta in corso e modifiche non inviate: si rimettono in memoria e in coda (l'invio non crea doppioni).
+  const operazioni = [];
+  (copia.seduta || []).forEach(([scheda, r]) => {
+    if (!D[scheda] || !r || !r.id) return;
+    D[scheda].set(r.id, r);
+    operazioni.push(['righe', 'put', { k: scheda + '|' + r.id, scheda, riga: r }]);
+  });
+  (copia.coda || []).forEach(e => {
+    if (!D[e.scheda] || !e.riga || !e.riga.id) return;
+    D[e.scheda].set(e.riga.id, e.riga);
+    const el = { k: e.k, scheda: e.scheda, riga: e.riga, v: Date.now() + '-' + (contatoreVersione++), t: e.t || Date.now() };
+    operazioni.push(['righe', 'put', { k: e.k, scheda: e.scheda, riga: e.riga }]);
+    operazioni.push(['coda', 'put', el]);
+    CODA.set(el.k, el);
+  });
+  await scriviIn(operazioni);
+  versioneDati++;
+  aggiornaContoCoda();
+  const sess = (copia.seduta || []).find(([sc]) => sc === 'Sessioni');
+  const testo = 'Dati locali cancellati da Chrome: ripristinati dalla copia di sicurezza' +
+    (sess ? ` (seduta «${sess[1].titolo}», ${CODA.size} modifiche da inviare)` : ` (${CODA.size} modifiche da inviare)`) +
+    '. Il resto torna dal foglio.';
+  registra(`ripristino: ${(copia.seduta || []).length} righe della seduta, ${CODA.size} in coda`);
+  avvisoRipristino = testo;
+}
+let avvisoRipristino = '';
+
+/* Memoria «persistente»: Chrome promette di non cancellarla da sola. Si chiede all'avvio, al primo tocco
+ * (Chrome la concede più volentieri dopo un'interazione) e dopo aver salvato le impostazioni. */
+let memoriaProtetta = null;
+async function chiediPersistenza(quando) {
+  try {
+    if (!navigator.storage || !navigator.storage.persist) return;
+    if (await navigator.storage.persisted()) {
+      if (memoriaProtetta !== true) registra(`memoria protetta (${quando})`);
+      memoriaProtetta = true; return;
+    }
+    const ok = await navigator.storage.persist();
+    if (ok !== memoriaProtetta) registra(`richiesta memoria protetta (${quando}): ${ok ? 'concessa' : 'non concessa'}`);
+    memoriaProtetta = ok;
+  } catch (e) { /* browser senza questa funzione */ }
 }
 
 /* ======================= Sincronizzazione con il foglio ======================= */
 
 let syncInCorso = false, syncDiNuovo = false, attesaSync = null;
 let statoSync = '';
+let errorePonte = null;            // { tipo, testo } dell'ultimo tentativo non riuscito; null se è andato bene
+let tentativiFalliti = 0, prossimoTentativo = 0, attesaTentativo = null;
+let primaNonInviata = 0;           // durante l'allenamento: da quando aspetta la modifica più vecchia
+let ultimaLetturaMs = 0, ultimaLetturaDiarioMs = 0;
+/* Invii raggruppati. Durante l'allenamento si manda dopo 20 secondi senza modifiche (al massimo ogni 2 minuti
+ * se si continua a scrivere), e subito a fine esercizio, a pausa e a fine sessione; il foglio si rilegge
+ * solo ogni 10 minuti. Fuori dall'allenamento si manda 5 secondi dopo l'ultima modifica. */
+const ATTESA_ALLENAMENTO = 20000, ATTESA_MASSIMA = 120000, ATTESA_NORMALE = 5000, OGNI_LETTURA = 600000;
 
-function programmaSync() {
+function allenamentoAttivo() { const s = sessioneInCorso(); return !!s && !inPausa(s); }
+
+/** Programma un invio. ms = 0: subito (fine esercizio, pausa, fine sessione). */
+function programmaSync(ms) {
+  if (errorePonte && errorePonte.tipo === 'token') return; // con il token sbagliato si riprova solo ogni 5 minuti
+  if (prossimoTentativo > Date.now() && ms !== 0) return;   // c'è già un nuovo tentativo in programma
   clearTimeout(attesaSync);
-  attesaSync = setTimeout(() => sincronizza(), 4000);
+  let attesa = ms;
+  if (attesa == null) {
+    if (allenamentoAttivo()) {
+      if (!primaNonInviata) primaNonInviata = Date.now();
+      attesa = Math.min(ATTESA_ALLENAMENTO, Math.max(0, primaNonInviata + ATTESA_MASSIMA - Date.now()));
+    } else attesa = ATTESA_NORMALE;
+  }
+  attesaSync = setTimeout(() => sincronizza(), attesa);
+}
+
+/** Dopo un tentativo non riuscito si riprova da soli, aspettando sempre di più: 10 s, 20 s, 40 s… fino a 5 minuti.
+ *  Senza rete si aspetta che torni (evento «online»); con il token sbagliato si riprova ogni 5 minuti. */
+function programmaTentativo(tipo) {
+  clearTimeout(attesaTentativo);
+  prossimoTentativo = 0;
+  if (tipo === 'rete' && !navigator.onLine) return;
+  const secondi = tipo === 'token' ? 300 : Math.min(300, 10 * 2 ** Math.min(5, tentativiFalliti - 1));
+  prossimoTentativo = Date.now() + secondi * 1000;
+  attesaTentativo = setTimeout(() => { prossimoTentativo = 0; sincronizza(); }, secondi * 1000);
 }
 
 let progressoInvio = null; // { inviate, totale } mentre si manda una coda lunga
 
-async function chiamaPonte(corpo) {
+function erroreDelPonte(tipo, testo) { const e = new Error(testo); e.tipo = tipo; return e; }
+/** Chiama il ponte. Se non va, l'errore dice il motivo (e.tipo):
+ *  rete (nessuna rete), token (non valido), tempo (scaduto), server (errore del ponte o di Google), risposta (non leggibile). */
+async function chiamaPonte(corpo, { keepalive = false } = {}) {
+  if (!navigator.onLine) throw erroreDelPonte('rete', 'nessuna rete');
   const controllo = new AbortController();
   const scadenza = setTimeout(() => controllo.abort(), 90000);
   try {
+    const testo = JSON.stringify(Object.assign({ token: meta.token }, corpo));
     // Testo semplice: così il browser non fa la richiesta preliminare CORS.
     const risposta = await fetch(meta.url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(Object.assign({ token: meta.token }, corpo)),
+      body: testo,
       signal: controllo.signal,
       redirect: 'follow',
       credentials: 'omit',
+      keepalive: keepalive && testo.length < 60000, // l'invio prosegue anche se l'app va in secondo piano
     });
-    if (!risposta.ok) throw new Error('il ponte ha risposto ' + risposta.status);
+    if (!risposta.ok) throw erroreDelPonte('server', 'errore del server (' + risposta.status + ')');
     let dati;
-    try { dati = await risposta.json(); } catch (e) { throw new Error('risposta del ponte non leggibile (indirizzo giusto?)'); }
-    if (!dati.ok) throw new Error(dati.errore || 'errore del ponte');
+    try { dati = await risposta.json(); } catch (e) { throw erroreDelPonte('risposta', 'risposta del ponte non leggibile: l\'indirizzo è giusto?'); }
+    if (!dati.ok) {
+      if (/non autorizzato/i.test(dati.errore || '')) throw erroreDelPonte('token', 'token non valido');
+      throw erroreDelPonte('server', 'errore del server: ' + (dati.errore || 'sconosciuto'));
+    }
     return dati;
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('il ponte non risponde (tempo scaduto)');
-    if (e instanceof TypeError) throw new Error('nessuna connessione con il ponte');
-    throw e;
+    if (e.tipo) throw e;
+    if (e.name === 'AbortError') throw erroreDelPonte('tempo', 'tempo scaduto: il ponte non ha risposto');
+    if (e instanceof TypeError) throw erroreDelPonte('rete', 'nessuna connessione con il ponte');
+    throw erroreDelPonte('server', 'errore: ' + e.message);
   } finally {
     clearTimeout(scadenza);
   }
 }
 
-async function sincronizza({ completo = false } = {}) {
+/** Toglie dalla coda le righe inviate, ma solo se nel frattempo non sono cambiate (tutto in una transazione). */
+function togliDallaCoda(lotto) {
+  return new Promise((ok, ko) => {
+    const t = idb.transaction('coda', 'readwrite');
+    const st = t.objectStore('coda');
+    lotto.forEach(e => {
+      const r = st.get(e.k);
+      r.onsuccess = () => { if (r.result && r.result.v === e.v) st.delete(e.k); };
+    });
+    t.oncomplete = () => {
+      lotto.forEach(e => { const m = CODA.get(e.k); if (m && m.v === e.v) CODA.delete(e.k); });
+      aggiornaContoCoda();
+      ok();
+    };
+    t.onerror = () => ko(t.error); t.onabort = () => ko(t.error);
+  });
+}
+
+/** solo = 'invio': manda la coda senza rileggere il foglio. Senza «solo», durante l'allenamento
+ *  si rilegge al massimo ogni 10 minuti; fuori dall'allenamento a ogni giro. */
+async function sincronizza({ completo = false, solo = '', keepalive = false } = {}) {
   if (syncInCorso) { syncDiNuovo = true; return; }
   if (!meta.url || !meta.token) { statoSync = 'non configurato'; aggiornaStatoSync(); return; }
   if (!navigator.onLine) { statoSync = 'offline'; aggiornaStatoSync(); return; }
+  clearTimeout(attesaSync); clearTimeout(attesaTentativo); prossimoTentativo = 0;
   syncInCorso = true; statoSync = 'in corso'; aggiornaStatoSync();
   try {
     // 1) Invio della coda, a blocchi. Se il ponte non risponde in tempo, il blocco si dimezza
     //    (fino a 25 righe) e si riprova al giro dopo: così una coda enorme non resta bloccata per sempre.
-    let coda = await tutti('coda');
+    primaNonInviata = 0;
+    let coda = [...CODA.values()].sort((a, b) => (a.t || 0) - (b.t || 0));
     const totale = coda.length;
     let inviate = 0;
     while (coda.length) {
@@ -360,59 +547,71 @@ async function sincronizza({ completo = false } = {}) {
       lotto.forEach(e => { (righe[e.scheda] = righe[e.scheda] || []).push(e.riga); });
       if (totale > 500) { progressoInvio = { inviate, totale }; aggiornaStatoSync(); }
       try {
-        await chiamaPonte({ azione: 'push', righe });
+        await chiamaPonte({ azione: 'push', righe }, { keepalive });
       } catch (err) {
-        if (/tempo scaduto/.test(err.message)) await salvaMeta('lotto', Math.max(25, Math.floor(dimensione / 2)));
+        if (err.tipo === 'tempo') await salvaMeta('lotto', Math.max(25, Math.floor(dimensione / 2)));
         throw err;
       }
       if (dimensione < 500) await salvaMeta('lotto', Math.min(500, dimensione * 2)); // va bene: si torna a blocchi grandi
-      const daTogliere = [];
-      for (const e of lotto) {
-        const attuale = await leggiUno('coda', e.k);
-        if (attuale && attuale.v === e.v) daTogliere.push(['coda', 'delete', e.k]); // non è cambiata nel frattempo
-      }
-      await scriviIn(daTogliere);
+      await togliDallaCoda(lotto);
       await salvaMeta('ultimoInvio', ora());
       inviate += lotto.length;
       coda = coda.slice(lotto.length);
-      codaQuante = await contaCoda();
       aggiornaStatoSync();
     }
     progressoInvio = null;
+    programmaCopia();
 
-    // 2) Lettura delle novità. Una volta al giorno si rilegge tutto, per sicurezza.
-    const oggi = ora().slice(0, 10);
-    // Se nel foglio manca una colonna nuova, si rilegge tutto finché non compare (così ci si accorge subito).
-    const mancaQualcosa = Object.keys(meta.colonneMancanti || {}).length > 0;
-    const tutto = completo || mancaQualcosa || !meta.cursore || meta.ultimoCompleto !== oggi;
-    let dal = '';
-    if (!tutto) dal = ora(new Date(dataDa(meta.cursore).getTime() - 3600 * 1000)); // un'ora di margine
-    const dati = await chiamaPonte({ azione: 'pull', dal, schede: [...SCHEDE_BASE, 'Impostazioni'] });
-    // Impostazioni del foglio: si legge solo la versione dello schema (per accorgersi se un giorno cambia).
-    const imp = ((dati.schede || {}).Impostazioni || {}).righe || [];
-    const vs = imp.find(r => r.chiave === 'versione_schema');
-    if (vs) await salvaMeta('versioneSchema', String(vs.valore).trim());
-    await salvaMeta('versionePonte', dati.versione_ponte || 1);
-    let { cambiate, daRiinviare } = await unisci(dati.schede || {});
-    // Diario: seconda lettura, solo se il ponte lo conosce (versione 4 o successiva).
-    if ((dati.versione_ponte || 1) >= PONTE_DIARIO) {
-      const datiDiario = await chiamaPonte({ azione: 'pull', dal: meta.diarioScaricato ? dal : '', schede: SCHEDE_DIARIO });
-      const esito = await unisci(datiDiario.schede || {});
-      cambiate += esito.cambiate;
-      daRiinviare = daRiinviare.concat(esito.daRiinviare);
-      await salvaMeta('diarioScaricato', ora());
+    // 2) Lettura delle novità (non a ogni invio durante l'allenamento). Una volta al giorno si rilegge tutto.
+    const leggi = completo || (solo !== 'invio' && (!allenamentoAttivo() || !ultimaLetturaMs || Date.now() - ultimaLetturaMs > OGNI_LETTURA));
+    if (leggi) {
+      const oggi = ora().slice(0, 10);
+      // Se nel foglio manca una colonna nuova, si rilegge tutto finché non compare (così ci si accorge subito).
+      const mancaQualcosa = Object.keys(meta.colonneMancanti || {}).length > 0;
+      const tutto = completo || mancaQualcosa || !meta.cursore || meta.ultimoCompleto !== oggi;
+      const unOraPrima = c => ora(new Date(dataDa(c).getTime() - 3600 * 1000)); // un'ora di margine
+      const dal = tutto ? '' : unOraPrima(meta.cursore);
+      const dati = await chiamaPonte({ azione: 'pull', dal, schede: [...SCHEDE_BASE, 'Impostazioni'] });
+      // Impostazioni del foglio: si legge solo la versione dello schema (per accorgersi se un giorno cambia).
+      const imp = ((dati.schede || {}).Impostazioni || {}).righe || [];
+      const vs = imp.find(r => r.chiave === 'versione_schema');
+      if (vs) await salvaMeta('versioneSchema', String(vs.valore).trim());
+      await salvaMeta('versionePonte', dati.versione_ponte || 1);
+      let { cambiate, daRiinviare } = await unisci(dati.schede || {});
+      // Diario: seconda lettura, solo se il ponte lo conosce (versione 4 o successiva), all'apertura,
+      // sulla schermata Diario o ogni 10 minuti. Ha un suo segnalibro, così non perde niente.
+      const diarioDaLeggere = tutto || !ultimaLetturaDiarioMs || S.schermata === 'diario' || Date.now() - ultimaLetturaDiarioMs > OGNI_LETTURA;
+      if ((dati.versione_ponte || 1) >= PONTE_DIARIO && diarioDaLeggere) {
+        const dalDiario = tutto || !meta.diarioScaricato || !meta.cursoreDiario ? '' : unOraPrima(meta.cursoreDiario);
+        const datiDiario = await chiamaPonte({ azione: 'pull', dal: dalDiario, schede: SCHEDE_DIARIO });
+        const esito = await unisci(datiDiario.schede || {});
+        cambiate += esito.cambiate;
+        daRiinviare = daRiinviare.concat(esito.daRiinviare);
+        await salvaMeta('diarioScaricato', ora());
+        await salvaMeta('cursoreDiario', datiDiario.adesso || dati.adesso);
+        ultimaLetturaDiarioMs = Date.now();
+      }
+      if (daRiinviare.length) await salvaLista(daRiinviare); // colonna appena aggiunta nel foglio: si mandano i valori del telefono
+      await salvaMeta('cursore', dati.adesso);
+      if (tutto) await salvaMeta('ultimoCompleto', oggi);
+      await salvaMeta('ultimaLettura', ora());
+      ultimaLetturaMs = Date.now();
+      if (cambiate) ridisegnaSePossibile();
     }
-    if (daRiinviare.length) await salvaLista(daRiinviare); // colonna appena aggiunta nel foglio: si mandano i valori del telefono
-    await salvaMeta('cursore', dati.adesso);
-    if (tutto) await salvaMeta('ultimoCompleto', oggi);
-    await salvaMeta('ultimaLettura', ora());
     await salvaMeta('ultimoErrore', '');
+    if (errorePonte) registra('invio di nuovo riuscito');
+    errorePonte = null; tentativiFalliti = 0;
     statoSync = '';
-    if (cambiate) ridisegnaSePossibile();
   } catch (e) {
-    const rete = /nessuna connessione|tempo scaduto/.test(e.message);
-    statoSync = rete ? 'offline' : 'errore'; // senza rete non è un vero errore: si riprova da soli
-    await salvaMeta('ultimoErrore', rete ? '' : ora() + ' · ' + e.message);
+    progressoInvio = null;
+    const tipo = e.tipo || 'server';
+    if (!errorePonte || errorePonte.testo !== e.message) registra('non inviato: ' + e.message);
+    errorePonte = { tipo, testo: e.message };
+    tentativiFalliti++;
+    statoSync = tipo === 'rete' && !navigator.onLine ? 'offline' : 'errore';
+    // Rete assente o tempo scaduto non sono veri errori: si riprova da soli.
+    await salvaMeta('ultimoErrore', tipo === 'rete' || tipo === 'tempo' ? '' : ora() + ' · ' + e.message);
+    programmaTentativo(tipo);
   } finally {
     syncInCorso = false;
     aggiornaStatoSync();
@@ -427,7 +626,7 @@ async function unisci(schede) {
   const operazioni = [];
   const daRiinviare = [];
   let cambiate = 0;
-  const inAttesa = new Set((await tutti('coda')).map(e => e.k)); // modifiche locali non ancora inviate
+  const inAttesa = new Set(CODA.keys()); // modifiche locali non ancora inviate
   const mancantiPrima = meta.colonneMancanti || {};
   // Si aggiornano solo le schede lette in questa chiamata (il Diario si legge in una chiamata a parte).
   const mancanti = Object.assign({}, mancantiPrima);
@@ -463,19 +662,75 @@ async function unisci(schede) {
   return { cambiate, daRiinviare };
 }
 
+function testoMancaPonte() {
+  if (!meta.url && !meta.token) return 'Mancano indirizzo del ponte e token: inseriscili in Impostazioni';
+  if (!meta.url) return 'Manca l\'indirizzo del ponte: inseriscilo in Impostazioni';
+  return 'Manca il token: inseriscilo in Impostazioni';
+}
+function fraQuanto() {
+  const s = Math.max(1, Math.ceil((prossimoTentativo - Date.now()) / 1000));
+  return s >= 90 ? `${Math.round(s / 60)} min` : `${s} s`;
+}
+/** Una frase sullo stato degli invii: perché la coda non parte e quando si riprova. */
+function motivoSync() {
+  if (!meta.url || !meta.token) return testoMancaPonte();
+  if (statoSync === 'in corso') return 'Invio in corso…';
+  if (!navigator.onLine) return 'Senza rete: parte da sola quando torna la connessione.';
+  if (errorePonte) return `Non inviato: ${errorePonte.testo}${prossimoTentativo ? ' · riprovo tra ' + fraQuanto() : ''}`;
+  if (!codaQuante) return 'Tutto inviato.';
+  return allenamentoAttivo() ? 'Partono a gruppi durante l\'allenamento.' : 'In partenza…';
+}
 function testoStatoSync() {
-  if (!meta.url || !meta.token) return `<span class="errore">Ponte non configurato</span> · <a href="#" data-vai="impostazioni" style="color:var(--blu-chiaro)">Impostazioni</a>`;
+  if (!meta.url || !meta.token) return `<a href="#" data-vai="impostazioni" class="errore">${testoMancaPonte()}</a>`;
   const coda = codaQuante ? `${codaQuante.toLocaleString('it-IT')} in coda` : '0 in coda';
   if (statoSync === 'in corso' && progressoInvio) return `Invio ${progressoInvio.inviate.toLocaleString('it-IT')} di ${progressoInvio.totale.toLocaleString('it-IT')} righe…`;
   if (statoSync === 'in corso') return `Sincronizzo… · ${coda}`;
-  if (statoSync === 'errore' || meta.ultimoErrore) return `<a href="#" data-vai="impostazioni" class="errore">Errore di sincronizzazione</a> · ${coda}`;
+  if (!navigator.onLine) return `Senza rete · ${coda}`;
+  if (errorePonte) return `<a href="#" data-vai="impostazioni" class="errore">Non inviato: ${esc(errorePonte.testo)}</a>${prossimoTentativo ? ' · riprovo tra ' + fraQuanto() : ''} · ${coda}`;
+  if (meta.ultimoErrore) return `<a href="#" data-vai="impostazioni" class="errore">Errore di sincronizzazione</a> · ${coda}`;
   if (meta.versioneSchema && meta.versioneSchema !== '1') return `<a href="#" data-vai="impostazioni" class="errore">Lo schema del foglio è cambiato</a> · ${coda}`;
-  if (statoSync === 'offline' || !navigator.onLine) return `Senza rete · ${coda}`;
   return codaQuante ? `${ic('cloud')} ${coda}` : `${ic('cloud')} Sincronizzato · 0 in coda`;
+}
+/** Riquadro di Oggi con le modifiche non ancora inviate (vuoto se la coda è vuota). */
+function riquadroCoda() {
+  if (!codaQuante) return '';
+  const dal = codaDal(), d = dal ? new Date(dal) : null;
+  const quando = !d ? '' : chiaveGiorno(d) === chiaveGiorno(new Date()) ? `delle ${fmtOraBreve(d)}`
+    : `del ${d.toLocaleDateString('it-IT', { day: 'numeric', month: 'numeric' })} alle ${fmtOraBreve(d)}`;
+  const n = codaQuante.toLocaleString('it-IT');
+  return `<div class="card coda-card"><div><b>${n} ${codaQuante === 1 ? 'modifica non inviata' : 'modifiche non inviate'}</b>${quando ? (codaQuante === 1 ? ', ' : ', la prima ') + quando : ''}</div>
+    <div class="tenue" data-coda-motivo style="margin:4px 0 8px">${esc(motivoSync())}</div>
+    <div class="riga-btn"><button class="btn2" data-azione="coda-invia">Invia ora</button><button class="btn2" data-azione="coda-esporta">Esporta dati non inviati</button></div></div>`;
 }
 function aggiornaStatoSync() {
   document.querySelectorAll('[data-stato-sync]').forEach(el => { el.innerHTML = testoStatoSync(); });
+  document.querySelectorAll('[data-riquadro-coda]').forEach(el => { el.innerHTML = riquadroCoda(); });
   if (S.schermata === 'impostazioni' && !document.activeElement.matches('input') && $('#velo').hidden) disegna();
+}
+/* Ogni secondo, mentre si aspetta un nuovo tentativo: si aggiorna solo il «riprovo tra…» (senza ridisegnare). */
+function aggiornaConteggioTentativo() {
+  if (!prossimoTentativo) return;
+  document.querySelectorAll('[data-stato-sync]').forEach(el => { const h = testoStatoSync(); if (el.innerHTML !== h) el.innerHTML = h; });
+  document.querySelectorAll('[data-coda-motivo]').forEach(el => { const t = motivoSync(); if (el.textContent !== t) el.textContent = t; });
+}
+function scaricaJSON(dati, nome) {
+  const blob = new Blob([JSON.stringify(dati, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+/** File JSON con le modifiche non ancora inviate, divise per scheda (senza token). */
+function esportaCoda() {
+  const schede = {};
+  [...CODA.values()].sort((a, b) => (a.t || 0) - (b.t || 0)).forEach(e => { (schede[e.scheda] = schede[e.scheda] || []).push(e.riga); });
+  const dal = codaDal();
+  scaricaJSON({
+    tipo: 'gym-dati-non-inviati', esportato_il: ora(), versione_app: VERSIONE_APP,
+    modifiche: CODA.size, prima_modifica: dal ? ora(new Date(dal)) : '', motivo: motivoSync(), schede,
+  }, 'gym-non-inviati-' + ora().slice(0, 16).replace(/[ :]/g, '-') + '.json');
+  registra(`esportate ${CODA.size} modifiche non inviate`);
 }
 
 /* ======================= Timer di recupero ======================= */
@@ -888,6 +1143,12 @@ function disegnaOggi() {
       <div style="font-size:17px;font-weight:500;margin:2px 0 8px">${esc(inCorso.titolo)} · ${fmtMinuti(durataSessione(inCorso))} di allenamento</div>
       <button class="btn largo" data-azione="riprendi">${pausa ? ic('play') + ' Riprendi l\'allenamento' : 'Torna alla sessione'}</button></div>`;
   }
+  if (!meta.url || !meta.token) {
+    html += `<div class="card coda-card"><b class="errore">${testoMancaPonte()}</b>
+      <p class="tenue" style="margin:4px 0 8px">Finché mancano, le modifiche restano sul telefono e non arrivano al foglio.</p>
+      <button class="btn largo" data-vai="impostazioni">${ic('settings')} Apri Impostazioni</button></div>`;
+  }
+  html += `<div data-riquadro-coda>${riquadroCoda()}</div>`;
   // La settimana in corso: giorni allenati e sedute fatte (su previste, se i modelli hanno una frequenza).
   const lun = lunedi(new Date());
   const settimana = sessioni.filter(s => s.fine && dataDa(s.inizio) >= lun);
@@ -1890,11 +2151,19 @@ function disegnaImpostazioni() {
     </div>
     <div class="card">
       <h2>Sincronizzazione</h2>
-      <p class="tenue" style="margin:8px 0">Modifiche in coda: <b>${codaQuante}</b><br>
+      <p class="tenue" style="margin:8px 0">Modifiche in coda: <b>${codaQuante}</b>${codaDal() ? ` (la prima del ${esc(ora(new Date(codaDal())).slice(0, 16))})` : ''}<br>
+        Stato: ${esc(motivoSync())}<br>
         Ultimo invio: ${esc(meta.ultimoInvio || 'mai')}<br>Ultima lettura dal foglio: ${esc(meta.ultimaLettura || 'mai')}<br>
         ${meta.ultimoErrore ? `<span class="errore">Ultimo errore: ${esc(meta.ultimoErrore)}</span>` : 'Nessun errore'}<br>
         Memoria del telefono: <span id="stato-memoria">…</span></p>
       <div class="riga-btn"><button class="btn2" data-azione="imp-sync">Sincronizza ora</button><button class="btn2" data-azione="imp-riscarica">Rileggi tutto</button></div>
+      ${codaQuante ? '<button class="btn2 largo" data-azione="coda-esporta" style="margin-top:8px">Esporta dati non inviati</button>' : ''}
+    </div>
+    <div class="card">
+      <h2>Registro tecnico</h2>
+      <p class="tenue" style="margin:8px 0">Gli ultimi eventi dell'app (avvii, memoria, invii non riusciti). Serve a capire cosa è successo se qualcosa va storto: puoi copiarlo e incollarlo in chat. Non contiene il token.</p>
+      <pre class="registro">${esc(registro.slice().reverse().join('\n') || 'Nessun evento')}</pre>
+      <button class="btn2 largo" data-azione="registro-copia">${ic('copy')} Copia il registro</button>
     </div>
     <div class="card">
       <h2>Sessione</h2>
@@ -2418,8 +2687,7 @@ async function chiudiSessione(fine) {
   chiudiFoglio(); fermaTimer(); tieniAcceso(false);
   S.aperti.clear();
   mostraAvviso('Sessione salvata');
-  vai('oggi');
-  sincronizza();
+  vai('oggi'); // l'invio parte subito da solo (salva con «fine»), con la rilettura del foglio
 }
 
 /* Spunta di una serie vuota: si riempie con i valori dell'ultima volta (stesso lato e posto)
@@ -2926,13 +3194,19 @@ const AZIONI = {
   'rpe': async el => { await salvaMeta('nascondiRpe', el.dataset.valore === 'nascondi'); disegna(); },
   'imp-salva': async () => {
     const url = $('#imp-url').value.trim();
-    const token = $('#imp-token').value;
-    if (url && !/^https:\/\//.test(url)) { $('#imp-esito').textContent = "L'indirizzo deve iniziare con https://"; return; }
+    const token = $('#imp-token').value.trim();
+    if (!url) { $('#imp-esito').textContent = 'Scrivi l\'indirizzo del ponte (finisce con /exec).'; return; }
+    if (!/^https:\/\//.test(url)) { $('#imp-esito').textContent = "L'indirizzo deve iniziare con https://"; return; }
     await salvaMeta('url', url);
     if (token) await salvaMeta('token', token);
     await salvaMeta('cursore', ''); // nuovo ponte: si rilegge tutto
     await salvaMeta('diarioScaricato', '');
-    $('#imp-esito').textContent = 'Salvato.';
+    await salvaMeta('cursoreDiario', '');
+    scriviCopia(); // copia di sicurezza subito aggiornata
+    registra('impostazioni del ponte salvate');
+    chiediPersistenza('impostazioni');
+    errorePonte = null; tentativiFalliti = 0;
+    $('#imp-esito').textContent = meta.token ? 'Salvato.' : 'Salvato l\'indirizzo. Manca ancora il token.';
     sincronizza({ completo: true });
   },
   'imp-prova': async () => {
@@ -2953,12 +3227,13 @@ const AZIONI = {
   'imp-esporta': () => {
     const dati = { esportato_il: ora(), versione_schema: 1, schede: {} };
     SCHEDE.forEach(s => { dati.schede[s] = [...D[s].values()]; });
-    const blob = new Blob([JSON.stringify(dati, null, 1)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'gym-backup-' + ora().slice(0, 10) + '.json';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    scaricaJSON(dati, 'gym-backup-' + ora().slice(0, 10) + '.json');
+  },
+  'coda-invia': () => { mostraAvviso('Invio…'); sincronizza(); },
+  'coda-esporta': () => esportaCoda(),
+  'registro-copia': async () => {
+    try { await navigator.clipboard.writeText(registro.join('\n')); mostraAvviso('Registro copiato'); }
+    catch (e) { mostraAvviso('Non riesco a copiare: tieni premuto sul testo'); }
   },
   'scegli-csv': () => { const f = $('#file-strong'); f.value = ''; f.click(); },
   'conferma-import': async () => {
@@ -3172,28 +3447,42 @@ document.addEventListener('input', async e => {
 
 async function avvio() {
   document.querySelectorAll('[data-ic]').forEach(el => { el.outerHTML = ic(el.dataset.ic); });
+  caricaRegistro();
+  await chiediPersistenza('avvio'); // prima di aprire la memoria
   try {
     idb = await apriDB();
     await caricaTutto();
+    caricaRegistro();
+    await ripristinaSeServe();
   } catch (e) {
+    registra('memoria non apribile: ' + e.message);
     $('#schermo').innerHTML = `<div class="vuoto-msg errore">Non riesco ad aprire la memoria del telefono: ${esc(e.message)}</div>`;
     return;
   }
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  // Chrome concede la memoria protetta più volentieri dopo un tocco.
+  document.addEventListener('pointerdown', () => chiediPersistenza('primo tocco'), { once: true, capture: true });
+  scriviCopia();
+  if (avvisoRipristino) mostraAvviso(avvisoRipristino, () => {}, 'OK', 0);
   history.replaceState(statoAttuale(), '');
   const inCorso = sessioneInCorso();
   if (inCorso) { S.schermata = 'sessione'; S.sessioneId = inCorso.id; history.pushState(statoAttuale(), ''); }
   disegna();
   controllaWakeLock();
   aggiornaTimer();
-  setInterval(() => { aggiornaTimer(); aggiornaCronometro(); if (conto) disegnaConto(); }, 250);
-  setInterval(() => sincronizza(), 120000);
+  setInterval(() => { aggiornaTimer(); aggiornaCronometro(); if (conto) disegnaConto(); aggiornaConteggioTentativo(); }, 250);
+  setInterval(() => { if (!prossimoTentativo) sincronizza(); }, 300000); // ogni 5 minuti
   setInterval(controllaAvvisoFermo, 30000);
-  window.addEventListener('online', () => sincronizza());
+  window.addEventListener('online', () => { prossimoTentativo = 0; sincronizza(); });
   window.addEventListener('offline', () => aggiornaStatoSync());
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { controllaWakeLock(); aggiornaTimer(); sincronizza(); cercaAggiornamenti(); }
+    else {
+      // L'app va in secondo piano: copia di sicurezza subito e invio di quello che è in coda.
+      scriviCopia();
+      if (codaQuante) sincronizza({ solo: 'invio', keepalive: true });
+    }
   });
+  window.addEventListener('pagehide', () => scriviCopia());
   sincronizza();
   avviaAggiornamenti();
 }
