@@ -12,7 +12,7 @@
 
 const SI = 'sì', NO = 'no';
 // Numero di versione mostrato nelle Impostazioni: va cambiato insieme a VERSIONE in sw.js.
-const VERSIONE_APP = 18;
+const VERSIONE_APP = 20;
 
 // Le colonne di ogni scheda del foglio: sono il «contratto», non vanno cambiate.
 const COLONNE = {
@@ -80,6 +80,7 @@ const ICONE = {
   play: '<path d="M7 4v16l13-8z"/>',
   dots: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
   'chevron-down': '<path d="M6 9l6 6 6-6"/>',
+  'chevron-up': '<path d="M6 15l6-6 6 6"/>',
   'chevron-right': '<path d="M9 6l6 6-6 6"/>',
   'arrow-left': '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
@@ -1033,7 +1034,6 @@ function fmtPrecedente(tipo, p) {
 /* ======================= Navigazione e disegno ======================= */
 
 const S = {
-  aperti: new Set(), // esercizi finiti riaperti a mano (altrimenti si mostrano compatti)
   schermata: 'oggi', sessioneId: null, modelloId: null, bozzaEs: null,
   vistaArchivio: 'esercizi', mostraArchiviati: false,
   ricerca: '', ricercaArchivio: '', nuovoEs: null, sceltaPer: 'sessione', importazione: null,
@@ -1077,9 +1077,9 @@ const SCHERMATE = {
   oggi: disegnaOggi, sessione: disegnaSessione, storico: disegnaStorico, esercizi: disegnaArchivio,
   esercizio: disegnaFormEsercizio, modello: disegnaModello, test: disegnaTest, impostazioni: disegnaImpostazioni,
   'test-nuovo': disegnaFormTest, 'test-andamento': disegnaAndamentoTest, 'esercizio-andamento': disegnaAndamentoEsercizio,
-  diario: disegnaDiario,
+  diario: disegnaDiario, dolori: disegnaDolori,
 };
-const TAB_DI = { esercizio: 'esercizi', modello: 'esercizi', 'test-nuovo': 'test', 'test-andamento': 'test', 'esercizio-andamento': 'esercizi' };
+const TAB_DI = { dolori: 'diario',esercizio: 'esercizi', modello: 'esercizi', 'test-nuovo': 'test', 'test-andamento': 'test', 'esercizio-andamento': 'esercizi' };
 const MODULI = ['esercizio', 'test-nuovo']; // schermate con un modulo non ancora salvato: non si ridisegnano da sole
 
 function disegna() {
@@ -1185,9 +1185,10 @@ function disegnaOggi() {
 
 /* ---------- Righe delle serie (sessione e modello) ---------- */
 function etichettaSerie(lista, s, lettera = '') {
-  if (s.tipo === 'riscaldamento') return { testo: lettera + 'R', classe: 'risc' };
+  const lato = s.lato && s.lato !== 'entrambi' ? ' ' + esc(s.lato) : '';
+  if (s.tipo === 'riscaldamento') return { testo: `<b>${lettera}R</b>${lato}`, classe: 'risc' };
   const n = lista.filter(x => x.tipo !== 'riscaldamento' && x.lato === s.lato && perPosizione(x, s) <= 0).length;
-  return { testo: `<b>${lettera}${n}</b>${s.lato && s.lato !== 'entrambi' ? ' ' + esc(s.lato) : ''}`, classe: s.tipo === 'cedimento' ? 'ced' : '' };
+  return { testo: `<b>${lettera}${n}</b>${lato}`, classe: s.tipo === 'cedimento' ? 'ced' : '' };
 }
 
 // enterkeyhint="next": sulla tastiera compare «Avanti», che porta al campo successivo (vedi più sotto).
@@ -1229,6 +1230,13 @@ function riassuntoSerie(tipo, serie) {
 
 function tipoDi(es) { return es && COLONNE_TIPO[es.tipo] ? es.tipo : 'peso_rip'; }
 
+// Esercizi mostrati compatti: scelta fatta con la freccetta, ricordata solo sul telefono.
+function compresso(id) { return (meta.compressi || []).includes(id); }
+function impostaCompresso(id, si) {
+  const altri = (meta.compressi || []).filter(x => x !== id);
+  return salvaMeta('compressi', (si ? [...altri, id] : altri).slice(-200));
+}
+
 /* ---------- Sessione ---------- */
 function disegnaEsercizioSessione(sess, se, lettera) {
   const es = riga('Esercizi', se.esercizio_id);
@@ -1237,14 +1245,16 @@ function disegnaEsercizioSessione(sess, se, lettera) {
   const me = voceModello(sess, se.esercizio_id);
   const rec = recuperoDi(se);
   const nome = `${lettera ? lettera + ' · ' : ''}${esc(es ? es.nome : 'Esercizio non trovato (' + se.esercizio_id + ')')}`;
-  // Esercizio con tutte le serie fatte, in una sessione in corso: scheda compatta (si riapre toccandola).
-  const finito = sessioneAperta(sess) && serie.length > 0 && serie.every(s => s.fatta === SI);
-  if (finito && !S.aperti.has(se.id)) {
+  // Scheda compatta: solo se la si chiude con la freccetta (non succede mai da sola).
+  if (compresso(se.id)) {
+    const fatte = serie.filter(s => s.fatta === SI).length;
+    const finito = serie.length > 0 && fatte === serie.length;
+    const riassunto = riassuntoSerie(tipo, serie);
     return `<div class="card fila compatta" data-se="${esc(se.id)}">
-      <button class="compatta-apri" data-azione="espandi-es" data-id="${esc(se.id)}">
+      <button class="compatta-apri" data-azione="comprimi-es" data-id="${esc(se.id)}" aria-label="Mostra le serie">
         <span class="es-titolo" data-tieni="SessioniEsercizi" data-id="${esc(se.id)}">${nome}</span>
-        <span class="tenue" style="display:block">${ic('check')} ${serie.length} ${serie.length === 1 ? 'serie' : 'serie'} · ${esc(riassuntoSerie(tipo, serie))}</span>
-      </button>${ic('chevron-down')}</div>`;
+        <span class="tenue" style="display:block">${finito ? ic('check') + ' ' + serie.length : fatte + ' di ' + serie.length} serie${riassunto ? ' · ' + esc(riassunto) : ''}</span>
+      </button><button class="icona" data-azione="comprimi-es" data-id="${esc(se.id)}" aria-label="Mostra le serie">${ic('chevron-down')}</button></div>`;
   }
   const precedenti = serieUltimaVolta(sess, se);
   let html = `<div class="card" style="padding:12px 8px" data-se="${esc(se.id)}">
@@ -1254,7 +1264,8 @@ function disegnaEsercizioSessione(sess, se, lettera) {
       <span class="tenue">${rec ? 'recupero ' + fmtDurata(rec) : 'senza recupero'}</span>
       ${me && me.nota ? `<p class="indicazione">${esc(me.nota)}</p>` : ''}
       ${es && es.nota ? `<p class="indicazione descrizione">${esc(es.nota)}</p>` : ''}
-    </div><button class="icona" data-azione="menu-es" data-scheda="SessioniEsercizi" data-id="${esc(se.id)}" aria-label="Opzioni esercizio">${ic('dots')}</button></div>`;
+    </div><span style="display:flex;flex:none"><button class="icona" data-azione="menu-es" data-scheda="SessioniEsercizi" data-id="${esc(se.id)}" aria-label="Opzioni esercizio">${ic('dots')}</button>
+      <button class="icona" data-azione="comprimi-es" data-id="${esc(se.id)}" aria-label="Comprimi l'esercizio">${ic('chevron-up')}</button></span></div>`;
   html += intestazioneSerie(tipo, true);
   serie.forEach(s => { html += rigaSerie('Serie', tipo, serie, s, lettera, precedenti); });
   html += `<div class="riga-btn" style="padding:8px 4px 0">
@@ -1810,18 +1821,21 @@ function valoreConUnita(r, unita) { return r && r.valore !== '' ? esc(`${fmtNum(
 
 /* ---------- Grafico a linee (SVG fatto a mano), riusabile ---------- */
 // serie: [{ nome, colore, punti: [{ t: Date, y: numero }] }]
-function graficoLinee(serie, unita) {
+// scala (facoltativa): { min, max } per un asse verticale fisso, per esempio 0-10.
+function graficoLinee(serie, unita, scala) {
   const tutti = serie.flatMap(s => s.punti);
   if (!tutti.length) return '';
   const L = 320, A = 170, sx = 34, dx = 10, su = 12, giu = 24;
   // Asse verticale con numeri «tondi»: passo di 1, 2 o 5 (per 10, 100…), circa tre intervalli.
-  const vMin = Math.min(...tutti.map(p => p.y)), vMax = Math.max(...tutti.map(p => p.y));
+  const valoriY = tutti.map(p => p.y).concat(scala ? [scala.min, scala.max] : []);
+  const vMin = Math.min(...valoriY), vMax = Math.max(...valoriY);
   const grezzo = Math.max((vMax - vMin) / 3, 0.5);
   const potenza = Math.pow(10, Math.floor(Math.log10(grezzo)));
-  const passo = [1, 2, 5, 10].map(m => m * potenza).find(p => p >= grezzo);
+  const passo = scala ? (vMax - vMin) / 2 : [1, 2, 5, 10].map(m => m * potenza).find(p => p >= grezzo);
   let yMin = Math.floor(vMin / passo) * passo, yMax = Math.ceil(vMax / passo) * passo;
   if (yMin === vMin && yMin - passo >= 0) yMin -= passo; // un po' d'aria sotto il valore più basso
   if (yMax === vMax) yMax += passo;                         // e sopra il più alto
+  if (scala) { yMin = vMin; yMax = vMax; }
   const tMin = Math.min(...tutti.map(p => +p.t)), tMax = Math.max(...tutti.map(p => +p.t));
   const X = t => tMax === tMin ? (sx + L - dx) / 2 : sx + (t - tMin) / (tMax - tMin) * (L - sx - dx);
   const Y = y => su + (yMax - y) / (yMax - yMin) * (A - su - giu);
@@ -2084,7 +2098,7 @@ function controlloVoce(g, c) {
 
 function disegnaDiario() {
   const g = S.giornoDiario || oggiG();
-  let html = testata('Diario');
+  let html = testata('Diario') + `<button class="btn2 largo" data-azione="storico-dolori" style="margin-bottom:10px">${ic('history')} Storico dei dolori</button>`;
   const voci = vociDiario();
   if (!voci.length) {
     let msg;
@@ -2135,6 +2149,119 @@ function disegnaAllenamentoDelGiorno(g) {
   });
   return `<div class="sez-diario" style="color:var(--tenue)">Durante l'allenamento (sola lettura)</div>
     <div class="card">${righe.join('') || '<p class="tenue" style="margin:0">Nessun valore registrato durante l\'allenamento in questo giorno.</p>'}</div>`;
+}
+
+/* ---------- Storico dei dolori (sola lettura) ----------
+ * Mette insieme, giorno per giorno, le scale del Diario e i valori registrati durante l'allenamento, tenendoli
+ * distinti. Le voci del Diario vengono sempre dal foglio: le parole chiave servono solo a scegliere in quale
+ * grafico metterle; quelle che non corrispondono a nessun grafico ne hanno uno proprio. Nessun giudizio. */
+const PERIODI_DOLORI = { '4s': ['4 settimane', 28], '3m': ['3 mesi', 92], tutto: ['Tutto', 0] };
+const AREE_DOLORI = { ginocchio: 'Ginocchio', caviglia: 'Caviglia', altro: 'Altro' };
+const MISURE_DOLORI = [
+  { titolo: 'Dolore ginocchio', area: 'ginocchio', parole: ['ginocchio', 'dolore'], campo: 'ginocchio_dolore' },
+  { titolo: 'Pienezza ginocchio', area: 'ginocchio', parole: ['ginocchio', 'pienezza'], campo: 'ginocchio_pienezza' },
+  { titolo: 'Malleolo', area: 'caviglia', parole: ['malleolo'], campo: 'malleolo_dolore' },
+  { titolo: 'Tendine d\'Achille', area: 'caviglia', parole: ['achille'], campo: 'achille_dolore' },
+];
+const COLORI_DIARIO = ['#60a5fa', '#fbbf24', '#34d399', '#f472b6'];
+const COLORE_ALLENAMENTO = '#c4b5fd';
+
+const nomeCompletoVoce = c => [...new Set([c.sezione, c.etichetta].map(x => String(x || '').trim()).filter(Boolean))].join(' – ');
+/** I grafici possibili: quelli fissi (con le voci del Diario che corrispondono) più uno per ogni altra scala. */
+function misureDolori() {
+  // Anche le voci nascoste (attivo = no) restano nello storico, se hanno valori.
+  const scale = vivi('DiarioCampi').filter(c => semplifica(c.tipo) === 'scala')
+    .sort((a, b) => (num(a.ordine) || 0) - (num(b.ordine) || 0) || String(a.id).localeCompare(String(b.id)));
+  const prese = new Set();
+  const misure = MISURE_DOLORI.map(m => {
+    const voci = scale.filter(c => !prese.has(c.id) && m.parole.every(p => semplifica(nomeCompletoVoce(c)).includes(p)));
+    voci.forEach(c => prese.add(c.id));
+    return Object.assign({ voci }, m);
+  });
+  scale.filter(c => !prese.has(c.id)).forEach(c => {
+    const t = semplifica(nomeCompletoVoce(c));
+    const area = t.includes('ginocchio') ? 'ginocchio' : /caviglia|malleolo|achille/.test(t) ? 'caviglia' : 'altro';
+    misure.push({ titolo: nomeCompletoVoce(c), area, voci: [c], campo: '' });
+  });
+  return misure;
+}
+/** Nome breve di una linea del Diario: ciò che distingue le voci dello stesso grafico (es. «mattino», «sera»). */
+function nomeLineaDiario(voce, voci) {
+  if (voci.length < 2) return 'Diario';
+  if (voci.every(c => c.etichetta === voce.etichetta)) return 'Diario ' + String(voce.sezione).split(/[–—-]/).pop().trim();
+  if (voci.every(c => c.sezione === voce.sezione)) return 'Diario: ' + voce.etichetta;
+  return 'Diario: ' + nomeCompletoVoce(voce);
+}
+/** Valori di una misura nel periodo: righe { g, fonte, valore, nota, colore } (nota senza valore: valore = null). */
+function datiMisura(m, daGiorno) {
+  const out = [];
+  const numero = v => (v === '' || v == null || isNaN(num(v)) ? null : num(v));
+  m.voci.forEach((c, i) => {
+    vivi('DiarioValori').filter(r => r.campo_id === c.id).forEach(r => {
+      const g = normalizzaData(r.giorno, 'giorno').slice(0, 10);
+      const valore = numero(r.valore), nota = String(r.nota || '').trim();
+      if (g >= daGiorno && (valore != null || nota)) out.push({ g, fonte: nomeLineaDiario(c, m.voci), valore, nota, colore: COLORI_DIARIO[i % COLORI_DIARIO.length], ordine: i });
+    });
+  });
+  if (m.campo) {
+    vivi('Sessioni').forEach(sess => {
+      const g = normalizzaData(sess.inizio).slice(0, 10);
+      if (g < daGiorno) return;
+      eserciziDi(sess.id).forEach(se => {
+        const valore = numero(se[m.campo]), nota = String(se[m.campo + '_nota'] || '').trim();
+        if (valore == null && !nota) return;
+        const es = riga('Esercizi', se.esercizio_id);
+        out.push({ g, fonte: 'Allenamento', esercizio: es ? es.nome : 'Esercizio', valore, nota, colore: COLORE_ALLENAMENTO, ordine: 100 });
+      });
+    });
+  }
+  return out;
+}
+function disegnaDolori() {
+  const periodo = PERIODI_DOLORI[S.periodoDolori] ? S.periodoDolori : '4s';
+  const giorni = PERIODI_DOLORI[periodo][1];
+  let daGiorno = '';
+  if (giorni) { const d = giornoDa(oggiG()); d.setDate(d.getDate() - giorni + 1); daGiorno = chiaveGiorno(d); }
+  const misure = misureDolori();
+  const aree = Object.keys(AREE_DOLORI).filter(a => misure.some(m => m.area === a));
+  const area = aree.includes(S.areaDolori) ? S.areaDolori : aree[0];
+  const scelte = (azione, voci, attuale) => `<div class="scelte" style="margin:0">${voci.map(([v, t]) =>
+    `<button class="scelta ${attuale === v ? 'si' : ''}" data-azione="${azione}" data-valore="${v}">${t}</button>`).join('')}</div>`;
+  let html = testata('Storico dolori', 'indietro') + `<div class="pila">
+    ${scelte('dolori-periodo', Object.entries(PERIODI_DOLORI).map(([k, [n]]) => [k, n]), periodo)}
+    ${scelte('dolori-area', aree.map(a => [a, AREE_DOLORI[a]]), area)}`;
+  const perGiorno = new Map();
+  let grafici = 0;
+  misure.filter(m => m.area === area).forEach(m => {
+    const dati = datiMisura(m, daGiorno);
+    dati.forEach(x => {
+      if (!perGiorno.has(x.g)) perGiorno.set(x.g, []);
+      perGiorno.get(x.g).push(Object.assign({ misura: m.titolo }, x));
+    });
+    const linee = new Map();
+    dati.filter(x => x.valore != null).sort((a, b) => a.ordine - b.ordine).forEach(x => {
+      if (!linee.has(x.fonte)) linee.set(x.fonte, { nome: x.fonte, colore: x.colore, perG: new Map() });
+      const p = linee.get(x.fonte).perG;
+      // Più esercizi nello stesso giorno: nel grafico il valore più alto, nell'elenco sotto tutti.
+      if (!p.has(x.g) || x.valore > p.get(x.g)) p.set(x.g, x.valore);
+    });
+    if (!linee.size) return;
+    grafici++;
+    const serie = [...linee.values()].map(l => ({ nome: l.nome, colore: l.colore, punti: [...l.perG].map(([g, y]) => ({ t: giornoDa(g), y })) }));
+    // Asse fisso sulla scala (di solito 0-10), così i grafici si confrontano a colpo d'occhio.
+    const min = Math.min(0, ...m.voci.map(c => num(c.scala_min)).filter(v => !isNaN(v)));
+    const max = Math.max(10, ...m.voci.map(c => num(c.scala_max)).filter(v => !isNaN(v)));
+    html += `<div class="card"><h2>${esc(m.titolo)}</h2>
+      <div class="legenda">${serie.map(s => `<span style="color:${s.colore}">● ${esc(s.nome)}</span>`).join('')}</div>
+      ${graficoLinee(serie, '', { min, max })}</div>`;
+  });
+  if (!grafici) html += `<div class="vuoto-msg">Nessun valore registrato in questo periodo.</div>`;
+  if (perGiorno.size) {
+    html += `<div class="card"><h2>Giorno per giorno</h2>${[...perGiorno.keys()].sort().reverse().map(g => `<div class="dol-giorno">
+      <div class="tenue">${fmtGiornoDiario(g)}</div>${perGiorno.get(g).map(x => `<div><span style="color:${x.colore}">●</span> ${esc(x.misura)} · ${esc(x.fonte)}${x.esercizio ? ' (' + esc(x.esercizio) + ')' : ''}: <b>${x.valore != null ? numH(x.valore) : '–'}</b>${x.nota ? ` <span class="tenue">«${esc(x.nota)}»</span>` : ''}</div>`).join('')}</div>`).join('')}</div>
+      <p class="tenue" style="margin:0 4px">Se in un giorno più esercizi hanno un valore, il grafico mostra il più alto.</p>`;
+  }
+  return html + `</div>`;
 }
 
 /* ---------- Impostazioni ---------- */
@@ -2406,7 +2533,11 @@ function muoviPresa() {
   // Il centro della riga presa si sposta quanto il dito (e quanto la pagina, se scorre da sola).
   const spostamento = (p.y - p.y0) + (window.scrollY - p.sy0);
   const centro = io.top + io.h / 2 + spostamento;
-  p.el.style.transform = `translateY(${spostamento}px)`;
+  // La riga disegnata non esce dalla zona degli esercizi (dalla prima all'ultima riga), anche se il dito va oltre.
+  // Il nuovo ordine si calcola invece dal dito, così anche una coppia (più alta) raggiunge il primo e l'ultimo posto.
+  const prima = p.pos[0], ultima = p.pos[p.pos.length - 1];
+  const visto = Math.min(ultima.top + ultima.h - (io.top + io.h), Math.max(prima.top - io.top, spostamento));
+  p.el.style.transform = `translateY(${visto}px)`;
   // Nuovo ordine: le altre righe restano in fila, la presa va dove cade il suo centro.
   const altre = p.pos.filter((_, k) => k !== p.i0);
   const posto = altre.filter(x => x.top + x.h / 2 < centro).length;
@@ -2432,6 +2563,10 @@ function scorriAlBordo() {
   let v = 0;
   if (presa.y < alto) v = -Math.ceil((alto - presa.y) / 5);
   else if (presa.y > basso) v = Math.ceil((presa.y - basso) / 5);
+  // Si scorre solo finché c'è ancora qualche esercizio fuori dallo schermo in quella direzione.
+  const zona = presa.el.parentNode.getBoundingClientRect();
+  if (v < 0) v = Math.max(v, Math.min(0, Math.floor(zona.top - alto)));
+  else if (v > 0) v = Math.min(v, Math.max(0, Math.ceil(zona.bottom - basso)));
   if (v) {
     const prima = window.scrollY;
     window.scrollBy(0, v);
@@ -2685,7 +2820,6 @@ async function chiudiSessione(fine) {
   sess.fine = fine;
   await salva(['Sessioni', sess]);
   chiudiFoglio(); fermaTimer(); tieniAcceso(false);
-  S.aperti.clear();
   mostraAvviso('Sessione salvata');
   vai('oggi'); // l'invio parte subito da solo (salva con «fine»), con la rilettura del foglio
 }
@@ -2834,7 +2968,7 @@ const AZIONI = {
   },
   'vai-riab': el => {
     chiudiFoglio();
-    S.aperti.add(el.dataset.id); disegna();
+    impostaCompresso(el.dataset.id, false); disegna();
     const card = document.querySelector(`[data-se="${CSS.escape(el.dataset.id)}"]`);
     if (card) {
       const det = card.querySelector('details.riab'); if (det) det.open = true;
@@ -2876,8 +3010,7 @@ const AZIONI = {
     const sess = riga('Sessioni', se.sessione_id);
     const tutteFatte = serieDi(se.id).every(x => x.fatta === SI);
     if (s.fatta === SI && tutteFatte && sessioneAperta(sess)) {
-      // Esercizio finito: si compatta e la pagina porta al prossimo esercizio da fare.
-      S.aperti.delete(se.id);
+      // Esercizio finito: resta aperto, e la pagina porta al prossimo esercizio da fare.
       disegna();
       const prossimo = eserciziDi(sess.id).find(x => serieDi(x.id).some(y => y.fatta !== SI));
       const card = prossimo && document.querySelector(`[data-se="${CSS.escape(prossimo.id)}"]`);
@@ -2888,10 +3021,13 @@ const AZIONI = {
     const r = document.querySelector(`.serie[data-id="${CSS.escape(s.id)}"]`);
     if (r) r.classList.toggle('fatta', s.fatta === SI);
   },
-  'espandi-es': el => { S.aperti.add(el.dataset.id); disegna(); },
+  'comprimi-es': el => { impostaCompresso(el.dataset.id, !compresso(el.dataset.id)); disegna(); },
 
   /* --- Diario --- */
   'apri-diario': () => vai('diario', { giornoDiario: oggiG() }),
+  'storico-dolori': () => vai('dolori'),
+  'dolori-periodo': el => { S.periodoDolori = el.dataset.valore; disegna(); },
+  'dolori-area': el => { S.areaDolori = el.dataset.valore; disegna(); },
   'giorno-diario': el => {
     const d = giornoDa(S.giornoDiario || oggiG());
     d.setDate(d.getDate() + Number(el.dataset.valore));
