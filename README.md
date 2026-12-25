@@ -62,7 +62,7 @@ Consiglio: sei o sette parole a caso, unite da trattini, per esempio sul modello
    - `README.md`
 5. In fondo clicca **Commit changes**.
 
-**Non caricare** `BRIEF.md` né la cartella `mockup`: contengono informazioni personali sulla riabilitazione, e il repository è pubblico. Non caricare mai copie di backup (`gym-backup-….json`) o export di Strong (`.csv`).
+**Non caricare** altri file: il repository è pubblico. In particolare mai documenti di lavoro, copie di backup (`gym-backup-….json`) o export di Strong (`.csv`).
 
 ### Accendere GitHub Pages
 

@@ -12,7 +12,7 @@
 
 const SI = 'sì', NO = 'no';
 // Numero di versione mostrato nelle Impostazioni: va cambiato insieme a VERSIONE in sw.js.
-const VERSIONE_APP = 20;
+const VERSIONE_APP = 21;
 
 // Le colonne di ogni scheda del foglio: sono il «contratto», non vanno cambiate.
 const COLONNE = {
@@ -29,7 +29,7 @@ const COLONNE = {
     'malleolo_dolore', 'malleolo_dolore_nota', 'achille_dolore', 'achille_dolore_nota', 'aggiornato_il', 'eliminato'],
   Serie: ['id', 'sessione_esercizio_id', 'posizione', 'tipo', 'lato', 'peso_kg', 'rip', 'durata_s', 'rpe', 'fatta', 'aggiornato_il', 'eliminato'],
   Test: ['id', 'data', 'tipo', 'lato', 'valore', 'unita', 'dolore', 'nota', 'aggiornato_il', 'eliminato', 'origine'],
-  // Diario (09/11/2026). DiarioCampi e Farmaci l'app li legge soltanto (li scrivono Giosuè o Claude in chat).
+  // Diario (09/11/2026). DiarioCampi e Farmaci l'app li legge soltanto (si compilano nel foglio).
   DiarioCampi: ['id', 'sezione', 'etichetta', 'tipo', 'ha_nota', 'ordine', 'attivo', 'scala_min', 'scala_max', 'opzioni', 'aiuto', 'aggiornato_il', 'eliminato'],
   Farmaci: ['id', 'nome', 'tipo', 'dose_testo', 'previste_al_giorno', 'dal', 'al', 'nota', 'aggiornato_il', 'eliminato'],
   DiarioValori: ['id', 'giorno', 'campo_id', 'campo_etichetta', 'valore', 'nota', 'aggiornato_il', 'eliminato'],
