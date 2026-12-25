@@ -12,6 +12,7 @@ App personale per registrare allenamenti: PWA in JavaScript semplice, senza libr
 - `app.js`: tutta la logica. I dati stanno in IndexedDB; ogni modifica passa da `salva()`, che la mette in coda per l'invio.
 - `sw.js`: service worker, copia dei file per l'uso senza rete.
 - `manifest.webmanifest`, `icons/`: installazione sul telefono.
+- `fonts/`: carattere Figtree salvato nell'app, per l'uso senza rete (licenza in `fonts/OFL.txt`).
 - `apps-script/Code.gs`: il ponte verso il foglio Google. Qui c'è solo il sorgente: gira in Apps Script.
 - `README.md`: guida all'installazione e all'uso.
 
