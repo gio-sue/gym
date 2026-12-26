@@ -12,7 +12,7 @@
 
 const SI = 'sì', NO = 'no';
 // Numero di versione mostrato nelle Impostazioni: va cambiato insieme a VERSIONE in sw.js.
-const VERSIONE_APP = 21;
+const VERSIONE_APP = 22;
 
 // Le colonne di ogni scheda del foglio: sono il «contratto», non vanno cambiate.
 const COLONNE = {
@@ -63,7 +63,7 @@ const TEST = {
   leg_extension: { nome: 'Leg extension a 12,5 kg', breve: 'Leg extension', unita: 'rip' },
   step_down: { nome: 'Step-down', breve: 'Step-down', unita: 'rip' },
 };
-const COLORE_LATO = { dx: '#60a5fa', sx: '#c4b5fd' }; // due colori diversi, nessun significato di «bene» o «male»
+const COLORE_LATO = { dx: '#8b6cf0', sx: '#0ea08f' }; // due colori diversi, nessun significato di «bene» o «male»
 // Quali numeri si scrivono per ogni tipo di esercizio.
 const COLONNE_TIPO = {
   peso_rip: [['peso_kg', 'kg'], ['rip', 'Rip']],
@@ -101,6 +101,8 @@ const ICONE = {
   grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
   swap: '<path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/>',
 };
+/** Pallino del colore di una linea o di un lato (il testo accanto resta nei colori del testo). */
+function pal(colore) { return `<i class="pal" style="background:${colore}"></i>`; }
 function ic(nome) { return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONE[nome] || ''}</svg>`; }
 
 /* ======================= Piccoli aiuti ======================= */
@@ -873,7 +875,7 @@ function disegnaConto() {
   // Il foglio si crea una volta sola; poi si aggiornano solo i numeri (i bottoni restano fermi).
   if ($('#velo').hidden || !$('#conto-grande')) {
     apriFoglio(`<h2>Serie a durata</h2>
-      <div style="text-align:center;padding:16px 0"><div id="conto-grande" style="font-size:64px;font-weight:500;font-variant-numeric:tabular-nums"></div><div class="tenue" id="conto-sotto"></div></div>
+      <div style="text-align:center;padding:16px 0"><div id="conto-grande" class="conto-grande"></div><div class="tenue" id="conto-sotto"></div></div>
       <div class="riga-btn"><button class="btn2" data-azione="conto-annulla">Annulla</button><button class="btn verde" data-azione="conto-ferma">Ferma e registra</button></div>`);
   }
   $('#conto-grande').textContent = grande;
@@ -1026,9 +1028,9 @@ function fmtPrecedente(tipo, p) {
   const kg = p.peso_kg === '' ? '' : fmtNum(p.peso_kg);
   if (tipo === 'rip') return `${p.rip} rip`;
   if (tipo === 'durata') return `${p.durata_s}″`;
-  if (tipo === 'peso_durata') return `${kg || 0} kg × ${p.durata_s}″`;
+  if (tipo === 'peso_durata') return `${kg || 0} kg ×\u00a0${p.durata_s}″`; // spazio che non va a capo: «×» resta con il suo numero
   if (tipo === 'cardio') return `${Math.round(num(p.durata_s) / 60)} min`;
-  return kg === '' ? `${p.rip} rip` : `${kg} × ${p.rip}`;
+  return kg === '' ? `${p.rip} rip` : `${kg} ×\u00a0${p.rip}`;
 }
 
 /* ======================= Navigazione e disegno ======================= */
@@ -1120,9 +1122,9 @@ async function mostraStatoMemoria() {
   } catch (e) { el.textContent = 'non disponibile'; }
 }
 
-function testata(titolo, indietro, destra = '') {
+function testata(titolo, indietro, destra = '', sotto = '') {
   return `<div class="top">${indietro ? `<button class="icona" data-azione="${indietro}" aria-label="Indietro">${ic('arrow-left')}</button>` : ''}
-    <h1 style="flex:1">${titolo}</h1>${destra}</div>`;
+    <div class="top-testo"><h1>${titolo}</h1>${sotto ? `<div class="top-sotto">${sotto}</div>` : ''}</div>${destra}</div>`;
 }
 
 /* ---------- Oggi ---------- */
@@ -1133,14 +1135,15 @@ function modelliOrdinati() {
 function disegnaOggi() {
   const inCorso = sessioneInCorso();
   const sessioni = vivi('Sessioni');
-  let html = testata('Oggi', '', `<button class="icona" data-vai="impostazioni" aria-label="Impostazioni">${ic('settings')}</button>`) + `<div class="pila">`;
+  let html = testata('Oggi', '', `<button class="icona" data-vai="impostazioni" aria-label="Impostazioni">${ic('settings')}</button>`,
+    new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })) + `<div class="pila">`;
   if (inCorso) {
     const pausa = inPausa(inCorso);
     const fermi = minutiFermi(inCorso);
     const stato = pausa ? ` dalle ${fmtOraBreve(dataDa(inCorso.pausa_dal))}`
       : fermi >= MINUTI_AVVISO ? ` · <span class="errore">nessuna serie da ${fmtMinuti(fermi * 60)}</span>` : '';
     html += `<div class="card in-corso ${pausa ? 'in-pausa' : ''}"><div class="tenue">${pausa ? 'Sessione in pausa' : 'Sessione in corso'}${stato}</div>
-      <div style="font-size:17px;font-weight:500;margin:2px 0 8px">${esc(inCorso.titolo)} · ${fmtMinuti(durataSessione(inCorso))} di allenamento</div>
+      <div class="nome" style="margin:2px 0 12px">${esc(inCorso.titolo)} · ${fmtMinuti(durataSessione(inCorso))} di allenamento</div>
       <button class="btn largo" data-azione="riprendi">${pausa ? ic('play') + ' Riprendi l\'allenamento' : 'Torna alla sessione'}</button></div>`;
   }
   if (!meta.url || !meta.token) {
@@ -1154,19 +1157,20 @@ function disegnaOggi() {
   const settimana = sessioni.filter(s => s.fine && dataDa(s.inizio) >= lun);
   const previste = vivi('Modelli').reduce((t, m) => t + (num(m.sedute_settimana) > 0 ? num(m.sedute_settimana) : 0), 0);
   const giorniFatti = new Set(settimana.map(s => normalizzaData(s.inizio).slice(0, 10)));
-  html += `<div class="card"><div class="fila"><span class="tenue">Questa settimana</span>
-      <span><b style="font-size:17px;font-weight:500">${settimana.length}</b> <span class="tenue">${settimana.length === 1 ? 'seduta' : 'sedute'}${previste ? ` su ${previste} previste` : ''}</span></span></div>
+  html += `<div class="card"><div class="fila"><span class="nome">Questa settimana</span>
+      <span class="tenue">${settimana.length} ${settimana.length === 1 ? 'seduta' : 'sedute'}${previste ? ` su ${previste}` : ''}</span></div>
     <div class="settimana-oggi">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((n, i) => {
       const g = new Date(lun); g.setDate(lun.getDate() + i);
       const k = chiaveGiorno(g);
-      return `<span class="${giorniFatti.has(k) ? 'si' : ''} ${k === chiaveGiorno(new Date()) ? 'oggi' : ''}">${n}</span>`;
+      return `<span class="${giorniFatti.has(k) ? 'si' : ''} ${k === chiaveGiorno(new Date()) ? 'oggi' : ''}"><small>${n}</small><b>${g.getDate()}</b></span>`;
     }).join('')}</div></div>`;
   // Diario di oggi: solo lo stato, nessun obbligo di «completo».
   if (vociDiario().length) {
     const st = statoDiario(oggiG());
     html += `<button class="card modello dv-oggi" data-azione="apri-diario">
-      <span class="fila"><span style="font-size:16px;font-weight:500">${ic('notebook')} Diario di oggi</span>${ic('chevron-right')}</span>
-      <span class="tenue" style="display:block;margin-top:4px">${st.fatte} ${st.fatte === 1 ? 'voce' : 'voci'} su ${st.totali} compilate${st.ultima ? ' · ultima modifica ' + esc(st.ultima.slice(11, 16)) : ''}</span></button>`;
+      <span><span class="nome">Diario di oggi</span>
+        <span class="tenue">${st.fatte} ${st.fatte === 1 ? 'voce' : 'voci'} su ${st.totali} compilate${st.ultima ? '<br>ultima modifica ' + esc(st.ultima.slice(11, 16)) : ''}</span></span>
+      <span class="dv-avanti" aria-hidden="true"><i style="width:${st.totali ? Math.round(st.fatte / st.totali * 100) : 0}%"></i></span>${ic('chevron-right')}</button>`;
   }
   html += `<button class="btn2 largo" data-azione="nuova-vuota">${ic('plus')} Sessione vuota</button>`;
   let cartella = null;
@@ -1176,7 +1180,7 @@ function disegnaOggi() {
     const quanti = vociDi(m.id).length;
     const ultima = sessioni.filter(s => s.modello_id === m.id && s.fine).map(s => s.inizio).sort().pop();
     html += `<button class="card fila modello" data-azione="avvia-modello" data-id="${esc(m.id)}">
-      <span><span style="display:block;font-size:16px">${esc(m.nome)}</span><span class="tenue">${quanti} esercizi${ultima ? ' · ultima ' + fmtGiorno(dataDa(ultima)) : ''}</span></span>${ic('play')}</button>`;
+      <span><span class="nome">${esc(m.nome)}</span><span class="tenue">${quanti} esercizi${ultima ? ' · ultima ' + fmtGiorno(dataDa(ultima)) : ''}</span></span><span class="tondo">${ic('play')}</span></button>`;
   });
   if (!modelli.length) html += `<div class="vuoto-msg">Nessun modello. Puoi crearne uno in Esercizi → Modelli.</div>`;
   html += `<div class="stato-sync" data-stato-sync>${testoStatoSync()}</div></div>`;
@@ -1237,6 +1241,11 @@ function impostaCompresso(id, si) {
   return salvaMeta('compressi', (si ? [...altri, id] : altri).slice(-200));
 }
 
+/* I trattini sopra le serie: uno per serie, accesi quelli delle serie fatte. */
+function trattini(serie) {
+  return serie.length ? `<div class="tratti" aria-hidden="true">${serie.map(s => `<span class="${s.fatta === SI ? 'si' : ''}" data-tratto="${esc(s.id)}"></span>`).join('')}</div>` : '';
+}
+
 /* ---------- Sessione ---------- */
 function disegnaEsercizioSessione(sess, se, lettera) {
   const es = riga('Esercizi', se.esercizio_id);
@@ -1253,12 +1262,12 @@ function disegnaEsercizioSessione(sess, se, lettera) {
     return `<div class="card fila compatta" data-se="${esc(se.id)}">
       <button class="compatta-apri" data-azione="comprimi-es" data-id="${esc(se.id)}" aria-label="Mostra le serie">
         <span class="es-titolo" data-tieni="SessioniEsercizi" data-id="${esc(se.id)}">${nome}</span>
-        <span class="tenue" style="display:block">${finito ? ic('check') + ' ' + serie.length : fatte + ' di ' + serie.length} serie${riassunto ? ' · ' + esc(riassunto) : ''}</span>
-      </button><button class="icona" data-azione="comprimi-es" data-id="${esc(se.id)}" aria-label="Mostra le serie">${ic('chevron-down')}</button></div>`;
+        <span class="tenue" style="display:block">${finito ? serie.length : fatte + ' di ' + serie.length} serie${riassunto ? ' · ' + esc(riassunto) : ''}</span>
+      </button><button class="icona ${finito ? 'finito' : ''}" data-azione="comprimi-es" data-id="${esc(se.id)}" aria-label="${finito ? 'Esercizio finito: mostra le serie' : 'Mostra le serie'}">${ic(finito ? 'check' : 'chevron-down')}</button></div>`;
   }
   const precedenti = serieUltimaVolta(sess, se);
-  let html = `<div class="card" style="padding:12px 8px" data-se="${esc(se.id)}">
-    <div class="fila" style="padding:0 4px 8px;align-items:flex-start"><div>
+  let html = `<div class="card card-es" data-se="${esc(se.id)}">
+    <div class="fila"><div>
       <div class="es-titolo" data-tieni="SessioniEsercizi" data-id="${esc(se.id)}">${nome}</div>
       ${es && RIAB[es.area] ? `<span class="tag">${esc(es.area)}</span>` : ''}
       <span class="tenue">${rec ? 'recupero ' + fmtDurata(rec) : 'senza recupero'}</span>
@@ -1266,19 +1275,19 @@ function disegnaEsercizioSessione(sess, se, lettera) {
       ${es && es.nota ? `<p class="indicazione descrizione">${esc(es.nota)}</p>` : ''}
     </div><span style="display:flex;flex:none"><button class="icona" data-azione="menu-es" data-scheda="SessioniEsercizi" data-id="${esc(se.id)}" aria-label="Opzioni esercizio">${ic('dots')}</button>
       <button class="icona" data-azione="comprimi-es" data-id="${esc(se.id)}" aria-label="Comprimi l'esercizio">${ic('chevron-up')}</button></span></div>`;
-  html += intestazioneSerie(tipo, true);
+  html += trattini(serie) + intestazioneSerie(tipo, true);
   serie.forEach(s => { html += rigaSerie('Serie', tipo, serie, s, lettera, precedenti); });
-  html += `<div class="riga-btn" style="padding:8px 4px 0">
-    <button class="btn2" style="font-size:14px" data-azione="aggiungi-serie" data-scheda="Serie" data-padre="${esc(se.id)}">${ic('plus')} Serie</button>
-    <button class="btn2" style="font-size:14px" data-azione="copia-precedente" data-scheda="Serie" data-padre="${esc(se.id)}">${ic('copy')} Copia precedente</button></div>`;
+  html += `<div class="riga-btn">
+    <button class="btn2" data-azione="aggiungi-serie" data-scheda="Serie" data-padre="${esc(se.id)}">${ic('plus')} Serie</button>
+    <button class="btn2" data-azione="copia-precedente" data-scheda="Serie" data-padre="${esc(se.id)}">${ic('copy')} Copia precedente</button></div>`;
   if (tipo === 'durata' || tipo === 'peso_durata') {
     const prossima = serie.find(s => s.fatta !== SI);
     if (prossima) {
       const et = etichettaSerie(serie, prossima, lettera);
-      html += `<div style="padding:8px 4px 0"><button class="btn largo" data-azione="avvia-durata" data-id="${esc(prossima.id)}">${ic('timer')} Avvia serie ${et.testo.replace(/<[^>]+>/g, '')}${prossima.durata_s !== '' ? ' · ' + numH(prossima.durata_s) + '″' : ''}</button></div>`;
+      html += `<div class="sotto"><button class="btn largo" data-azione="avvia-durata" data-id="${esc(prossima.id)}">${ic('timer')} Avvia serie ${et.testo.replace(/<[^>]+>/g, '')}${prossima.durata_s !== '' ? ' · ' + numH(prossima.durata_s) + '″' : ''}</button></div>`;
     }
   }
-  html += `<div style="padding:8px 4px 0"><input class="testo" placeholder="Nota sull'esercizio" data-se-campo="nota" data-se="${esc(se.id)}" value="${esc(se.nota)}"></div>`;
+  html += `<div class="sotto"><input class="testo" placeholder="Nota sull'esercizio" data-se-campo="nota" data-se="${esc(se.id)}" value="${esc(se.nota)}"></div>`;
   const riab = es && RIAB[es.area];
   if (riab) {
     const pieno = riab.campi.some(([c]) => se[c] !== '' || se[c + '_nota']);
@@ -1304,11 +1313,11 @@ function disegnaSessione() {
   if (!sess || sess.eliminato === SI) { S.schermata = 'oggi'; return disegnaOggi(); }
   const aperta = sessioneAperta(sess);
   let html = `<div class="top">
-    <button style="background:none;border:none;text-align:left;padding:0;min-height:48px;cursor:pointer" data-azione="rinomina-sessione">
+    <button class="titolo-sessione" data-azione="rinomina-sessione">
       <div class="tenue">${esc(sess.titolo)} ${aperta ? '' : '· ' + fmtGiorno(dataDa(sess.inizio))} ${ic('edit')}</div>
-      <div style="font-size:22px;font-weight:500" id="cronometro"></div></button>
-    ${aperta ? `<span style="display:flex;gap:8px">${inPausa(sess) ? '' : `<button class="btn2" data-azione="pausa" aria-label="Metti in pausa">${ic('pause')} Pausa</button>`}
-      <button class="btn verde" data-azione="fine-sessione">Fine</button></span>` : `<button class="btn2" data-azione="chiudi-sessione">Chiudi</button>`}
+      <div class="cronometro" id="cronometro"></div></button>
+    ${aperta ? `<span style="display:flex;gap:8px">${inPausa(sess) ? '' : `<button class="icona" data-azione="pausa" aria-label="Metti in pausa">${ic('pause')}</button>`}
+      <button class="btn" data-azione="fine-sessione">Fine</button></span>` : `<button class="btn2" data-azione="chiudi-sessione">Chiudi</button>`}
   </div><div class="pila">`;
   // In pausa: il cronometro è fermo, il timer di recupero spento e lo schermo può spegnersi.
   if (inPausa(sess)) {
@@ -1372,7 +1381,8 @@ function aggiornaCronometro() {
   if (!el) return;
   const sess = riga('Sessioni', S.sessioneId);
   if (!sess) return;
-  el.textContent = fmtDurata(durataSessione(sess)) + (inPausa(sess) ? ' · in pausa' : '');
+  el.textContent = fmtDurata(durataSessione(sess));
+  el.classList.toggle('fermo', inPausa(sess)); // in pausa: grigio, con la scritta «in pausa»
 }
 
 /* ---------- Storico ---------- */
@@ -1396,7 +1406,7 @@ function disegnaCalendario(sessioni) {
   const titolo = primo.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
   const quante = [...giorni.entries()].filter(([k]) => k.startsWith(chiaveGiorno(primo).slice(0, 7))).reduce((t, [, n]) => t + n, 0);
   let html = `<div class="card"><div class="fila"><button class="icona" data-azione="mese" data-valore="-1" aria-label="Mese precedente">${ic('arrow-left')}</button>
-    <span style="text-align:center"><span style="display:block;font-size:16px;font-weight:500;text-transform:capitalize">${titolo}</span><span class="tenue">${quante} ${quante === 1 ? 'seduta' : 'sedute'}</span></span>
+    <span style="text-align:center"><span class="nome" style="text-transform:capitalize">${titolo}</span><span class="tenue">${quante} ${quante === 1 ? 'seduta' : 'sedute'}</span></span>
     <button class="icona" data-azione="mese" data-valore="1" aria-label="Mese successivo" style="transform:scaleX(-1)">${ic('arrow-left')}</button></div>
     <div class="calendario">${['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'].map(n => `<span class="tenue">${n}</span>`).join('')}`;
   for (const d = new Date(inizio); d <= fine; d.setDate(d.getDate() + 1)) {
@@ -1415,9 +1425,9 @@ function cardSessione(s) {
   const r = riepilogoSessione(s);
   const elenco = r.nomi.slice(0, 3).join(' · ') + (r.nomi.length > 3 ? ` +${r.nomi.length - 3}` : '');
   return `<button class="card modello" data-azione="apri-sessione" data-id="${esc(s.id)}">
-    <span class="fila"><span style="font-size:16px;font-weight:500">${esc(s.titolo)}</span><span class="tenue">${fmtGiorno(d)}</span></span>
+    <span class="fila"><span class="nome">${esc(s.titolo)}</span><span class="tenue">${fmtGiorno(d)}</span></span>
     <span class="tenue" style="display:block;margin-top:4px">${fmtMinuti(r.durata)} · ${r.fatte} serie${r.volume ? ' · ' + fmtKg(r.volume) : ''}</span>
-    ${elenco ? `<span style="display:block;font-size:13px;margin-top:6px;color:#cbd2dc">${esc(elenco)}</span>` : ''}</button>`;
+    ${elenco ? `<span style="display:block;font-size:14px;margin-top:6px;color:#cbd3de">${esc(elenco)}</span>` : ''}</button>`;
 }
 
 function disegnaStorico() {
@@ -1467,9 +1477,9 @@ function graficoBarre(valori, formato = v => fmtNum(v)) {
   let svg = `<svg viewBox="0 0 ${L} ${A}" width="100%" role="img" aria-label="Grafico a barre">`;
   valori.forEach((x, i) => {
     const h = x.v / max * (A - su - giu), xx = sx + i * larg + larg * 0.18, w = larg * 0.64, y = A - giu - h;
-    svg += `<rect x="${xx.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(h, x.v ? 2 : 0).toFixed(1)}" rx="3" fill="#60a5fa"/>`;
-    if (x.v) svg += `<text x="${(xx + w / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" fill="#cbd2dc" font-size="11">${formato(x.v)}</text>`;
-    if (x.etichetta) svg += `<text x="${(xx + w / 2).toFixed(1)}" y="${A - 6}" text-anchor="middle" fill="#9aa3af" font-size="10">${esc(x.etichetta)}</text>`;
+    svg += `<rect x="${xx.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(h, x.v ? 2 : 0).toFixed(1)}" rx="3" fill="#3b82f6"/>`;
+    if (x.v) svg += `<text x="${(xx + w / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle" fill="#cbd3de" font-size="11">${formato(x.v)}</text>`;
+    if (x.etichetta) svg += `<text x="${(xx + w / 2).toFixed(1)}" y="${A - 6}" text-anchor="middle" fill="#9ba6b6" font-size="10">${esc(x.etichetta)}</text>`;
   });
   return svg + '</svg>';
 }
@@ -1551,8 +1561,8 @@ function disegnaStatistiche(sessioni) {
 }
 
 /* ---------- Andamento di un esercizio ---------- */
-const COLORE_SERIE = { dx: '#60a5fa', sx: '#c4b5fd', entrambi: '#60a5fa' };
-const COLORE_RIAB = ['#5eead4', '#f9a8d4']; // pienezza/malleolo e dolore/Achille: colori neutri, nessun semaforo
+const COLORE_SERIE = { ...COLORE_LATO, entrambi: '#3b82f6' };
+const COLORE_RIAB = ['#3b82f6', '#e8743b']; // pienezza/malleolo e dolore/Achille: colori neutri, nessun semaforo
 const PERIODI = { '3m': ['3 mesi', 92], '1a': ['1 anno', 366], tutto: ['tutto', 0] };
 
 /** Per ogni sessione con l'esercizio: data, misure per lato (solo serie fatte, senza riscaldamento) e valori di riabilitazione. */
@@ -1597,7 +1607,7 @@ function disegnaAndamentoEsercizio() {
       `<button class="scelta ${periodo === k ? 'si' : ''}" data-azione="periodo" data-valore="${k}">${n}</button>`).join('')}</div>`;
   if (!tutto.length) return html + `<div class="vuoto-msg">Questo esercizio non è ancora in nessuna sessione.</div></div>`;
 
-  const legenda = latiPresenti.length > 1 ? `<div class="legenda">${latiPresenti.map(l => `<span style="color:${colore(l)}">● ${nomeLato[l]}</span>`).join('')}</div>` : '';
+  const legenda = latiPresenti.length > 1 ? `<div class="legenda">${latiPresenti.map(l => `<span>${pal(colore(l))}${nomeLato[l]}</span>`).join('')}</div>` : '';
   const grafico = (titolo, unita, valore) => {
     const serie = latiPresenti.map(l => ({ nome: nomeLato[l], colore: colore(l), punti: dati.filter(x => x.lati[l] && valore(x.lati[l]) != null).map(x => ({ t: x.t, y: valore(x.lati[l]) })) }));
     const punti = serie.reduce((t, s) => t + s.punti.length, 0);
@@ -1628,7 +1638,7 @@ function graficoRiabilitazione(es, dati) {
   const punti = serie.reduce((t, s) => t + s.punti.length, 0);
   if (!punti) return `<div class="card"><h2>${riab.titolo.replace('Riabilitazione', 'Sensazioni')}</h2><p class="tenue">Nessun valore registrato in questo periodo.</p></div>`;
   return `<div class="card"><h2>${riab.titolo.replace('Riabilitazione', 'Sensazioni')} <span class="tenue">(0-10)</span></h2>
-    <div class="legenda">${riab.campi.map(([, n], i) => `<span style="color:${COLORE_RIAB[i]}">● ${n.toLowerCase()}</span>`).join('')}</div>
+    <div class="legenda">${riab.campi.map(([, n], i) => `<span>${pal(COLORE_RIAB[i])}${n.toLowerCase()}</span>`).join('')}</div>
     ${punti > 1 ? graficoLinee(serie, '0-10') : '<p class="tenue">Il grafico compare dal secondo valore.</p>'}</div>`;
 }
 
@@ -1650,7 +1660,7 @@ function disegnaRecord(tipo, tutto, lati, nomeLato) {
   let righe = '';
   voci.forEach(([nome, f, testo]) => lati.forEach(l => {
     const r = migliore(l, f);
-    if (r) righe += `<tr><td>${nome}${nomeLato[l] ? ` <span style="color:${l === 'entrambi' ? '#e5e7eb' : COLORE_SERIE[l]}">${nomeLato[l]}</span>` : ''}</td><td>${testo(r)}</td><td class="tenue">${r.t.toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' })}</td></tr>`;
+    if (r) righe += `<tr><td>${nome}${nomeLato[l] ? ` <span class="tenue">${nomeLato[l]}</span>` : ''}</td><td>${testo(r)}</td><td class="tenue">${r.t.toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' })}</td></tr>`;
   }));
   return righe ? `<div class="card"><h2>Record</h2><table class="tabella" style="margin-top:4px">${righe}</table></div>` : '';
 }
@@ -1678,7 +1688,7 @@ function disegnaArchivio() {
     modelli.forEach(m => {
       if (m.cartella !== cartella) { cartella = m.cartella; html += `<div class="etichetta">${esc(cartella || 'Senza cartella')}</div>`; }
       html += `<button class="card fila modello" data-azione="apri-modello" data-id="${esc(m.id)}">
-        <span><span style="display:block;font-size:16px">${esc(m.nome)}</span><span class="tenue">${vociDi(m.id).length} esercizi</span></span>${ic('chevron-right')}</button>`;
+        <span><span class="nome">${esc(m.nome)}</span><span class="tenue">${vociDi(m.id).length} esercizi</span></span>${ic('chevron-right')}</button>`;
     });
     if (!modelli.length) html += `<div class="vuoto-msg">Nessun modello.</div>`;
     return html + `</div>`;
@@ -1698,7 +1708,7 @@ function righeArchivio() {
   if (S.daCompletare) lista = lista.filter(daCompletare);
   if (!lista.length) return `<div class="vuoto-msg">Nessun esercizio trovato.</div>`;
   return lista.map(e => `<button class="card modello" data-azione="vedi-esercizio" data-id="${esc(e.id)}">
-    <span style="display:block;font-size:16px">${esc(e.nome)}${e.archiviato === SI ? ' <span class="tenue">(archiviato)</span>' : ''}</span>
+    <span class="nome">${esc(e.nome)}${e.archiviato === SI ? ' <span class="tenue">(archiviato)</span>' : ''}</span>
     <span class="tenue">${esc(TIPI_ES[e.tipo] || e.tipo)}${e.gruppo ? ' · ' + esc(e.gruppo) : ''}${e.attrezzo ? ' · ' + esc(e.attrezzo) : ''}${RIAB[e.area] ? ` <span class="tag">${esc(e.area)}</span>` : ''}</span></button>`).join('');
 }
 
@@ -1740,19 +1750,19 @@ function disegnaVoceModello(me, lettera) {
   const tipo = tipoDi(es);
   const serie = previsteDi(me.id);
   const recEs = es ? num(es.recupero_s) : NaN;
-  let html = `<div class="card" style="padding:12px 8px">
-    <div class="fila" style="padding:0 4px 8px;align-items:flex-start"><div>
+  let html = `<div class="card card-es">
+    <div class="fila"><div>
       <div class="es-titolo" data-tieni="ModelliEsercizi" data-id="${esc(me.id)}">${lettera ? lettera + ' · ' : ''}${esc(es ? es.nome : 'Esercizio non trovato (' + me.esercizio_id + ')')}</div>
       ${es && RIAB[es.area] ? `<span class="tag">${esc(es.area)}</span>` : ''}<span class="tenue">${esc(TIPI_ES[tipo])}</span>
     </div><button class="icona" data-azione="menu-es" data-scheda="ModelliEsercizi" data-id="${esc(me.id)}" aria-label="Opzioni esercizio">${ic('dots')}</button></div>
-    <div class="riab-riga" style="grid-template-columns:84px minmax(0,1fr);padding:0 4px"><span class="tenue">Recupero (s)</span>
+    <div class="riab-riga" style="grid-template-columns:84px minmax(0,1fr);padding:4px 4px 0 8px"><span class="tenue">Recupero (s)</span>
       <input class="testo" inputmode="numeric" data-me-campo="recupero_s" data-id="${esc(me.id)}" value="${esc(fmtNum(me.recupero_s))}" placeholder="${isNaN(recEs) ? 'nessuno' : recEs + ' (dell\'esercizio)'}"></div>
-    <div style="padding:0 4px 8px"><input class="testo" placeholder="Indicazione per la sessione (es. lento in discesa)" data-me-campo="nota" data-id="${esc(me.id)}" value="${esc(me.nota)}"></div>`;
+    <div style="padding:0 4px 12px"><input class="testo" placeholder="Indicazione per la sessione (es. lento in discesa)" data-me-campo="nota" data-id="${esc(me.id)}" value="${esc(me.nota)}"></div>`;
   html += intestazioneSerie(tipo, false);
   serie.forEach(s => { html += rigaSerie('ModelliSerie', tipo, serie, s, lettera, null); });
-  html += `<div class="riga-btn" style="padding:8px 4px 0">
-    <button class="btn2" style="font-size:14px" data-azione="aggiungi-serie" data-scheda="ModelliSerie" data-padre="${esc(me.id)}">${ic('plus')} Serie</button>
-    <button class="btn2" style="font-size:14px" data-azione="copia-precedente" data-scheda="ModelliSerie" data-padre="${esc(me.id)}">${ic('copy')} Copia precedente</button></div>`;
+  html += `<div class="riga-btn">
+    <button class="btn2" data-azione="aggiungi-serie" data-scheda="ModelliSerie" data-padre="${esc(me.id)}">${ic('plus')} Serie</button>
+    <button class="btn2" data-azione="copia-precedente" data-scheda="ModelliSerie" data-padre="${esc(me.id)}">${ic('copy')} Copia precedente</button></div>`;
   return html + `</div>`;
 }
 function disegnaModello() {
@@ -1845,21 +1855,21 @@ function graficoLinee(serie, unita, scala) {
   let svg = `<svg viewBox="0 0 ${L} ${A}" width="100%" role="img" aria-label="Andamento nel tempo${unita ? ' in ' + esc(unita) : ''}. Tocca per vedere i valori." data-grafico="${id}" style="cursor:pointer">`;
   for (let v = yMin; v <= yMax + passo / 2; v += passo) {
     const y = Y(v);
-    svg += `<line x1="${sx}" y1="${y}" x2="${L - dx}" y2="${y}" stroke="#2a2e36"/><text x="${sx - 6}" y="${y + 4}" text-anchor="end" fill="#9aa3af" font-size="11">${fmtNum(Math.round(v * 10) / 10)}</text>`;
+    svg += `<line x1="${sx}" y1="${y}" x2="${L - dx}" y2="${y}" stroke="#262d3a"/><text x="${sx - 6}" y="${y + 4}" text-anchor="end" fill="#9ba6b6" font-size="11">${fmtNum(Math.round(v * 10) / 10)}</text>`;
   }
   const date = [...new Set(tutti.map(p => +p.t))].sort((a, b) => a - b);
   const etichette = date.length <= 3 ? date : [date[0], date[Math.floor(date.length / 2)], date[date.length - 1]];
   etichette.forEach((t, i) => {
     const anc = etichette.length === 1 ? 'middle' : i === 0 ? 'start' : i === etichette.length - 1 ? 'end' : 'middle';
-    svg += `<text x="${X(t)}" y="${A - 6}" text-anchor="${anc}" fill="#9aa3af" font-size="11">${new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })}</text>`;
+    svg += `<text x="${X(t)}" y="${A - 6}" text-anchor="${anc}" fill="#9ba6b6" font-size="11">${new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })}</text>`;
   });
   serie.forEach(s => {
     const punti = s.punti.slice().sort((a, b) => a.t - b.t);
     if (punti.length > 1) svg += `<polyline fill="none" stroke="${s.colore}" stroke-width="2.5" stroke-linejoin="round" points="${punti.map(p => `${X(+p.t).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ')}"/>`;
     // Con tanti punti si disegna solo la linea (e l'ultimo punto), altrimenti i pallini si accavallano.
-    (punti.length > 30 ? punti.slice(-1) : punti).forEach(p => { svg += `<circle cx="${X(+p.t).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="3.5" fill="${s.colore}"/>`; });
+    (punti.length > 30 ? punti.slice(-1) : punti).forEach(p => { svg += `<circle cx="${X(+p.t).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="4" fill="${s.colore}" stroke="#161a22" stroke-width="1.5"/>`; });
   });
-  svg += `<line class="segno" x1="0" y1="${su}" x2="0" y2="${A - giu}" stroke="#cbd2dc" stroke-dasharray="3 3" visibility="hidden"/>`;
+  svg += `<line class="segno" x1="0" y1="${su}" x2="0" y2="${A - giu}" stroke="#cbd3de" stroke-dasharray="3 3" visibility="hidden"/>`;
   return svg + `</svg><div class="valore-grafico" data-valore-di="${id}">Tocca il grafico per vedere i valori</div>`;
 }
 const GRAFICI = new Map();
@@ -1876,7 +1886,7 @@ document.addEventListener('click', e => {
   const t = giorni.reduce((m, d) => Math.abs(g.X(d) - x) < Math.abs(g.X(m) - x) ? d : m, giorni[0]);
   const valori = g.serie.map(s => {
     const p = s.punti.find(q => +q.t === t);
-    return p ? `<span style="color:${s.colore}">${s.nome ? esc(s.nome) + ' ' : ''}<b>${numH(Math.round(p.y * 10) / 10)}</b></span>` : '';
+    return p ? `<span>${s.nome ? pal(s.colore) + esc(s.nome) + ' ' : ''}<b>${numH(Math.round(p.y * 10) / 10)}</b></span>` : '';
   }).filter(Boolean);
   const testo = svg.nextElementSibling;
   if (testo) testo.innerHTML = `${new Date(t).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} · ${valori.join(' · ')}${g.unita ? ' <span class="tenue">' + esc(g.unita) + '</span>' : ''}`;
@@ -1892,11 +1902,11 @@ function disegnaTest() {
     const info = infoTest(tipo), prove = proveDi(tipo), u = unitaTest(tipo, vivi('Test').filter(r => r.tipo === tipo));
     const ultima = prove[0], prima = prove[1];
     html += `<button class="card modello" data-azione="apri-test" data-valore="${esc(tipo)}">
-      <span class="fila"><span style="font-size:16px">${esc(info.nome)}</span><span class="tenue">${ultima ? fmtGiornoBreve(ultima.data) + ' ' + ic('chevron-right') : 'mai fatto'}</span></span>
+      <span class="fila"><span class="nome">${esc(info.nome)}</span><span class="tenue">${ultima ? fmtGiornoBreve(ultima.data) + ' ' + ic('chevron-right') : 'mai fatto'}</span></span>
       ${ultima ? `<span class="tenue" style="display:block">${giorniFa(ultima.data)}</span>` : ''}`;
     if (ultima) {
-      html += `<span class="valori-test"><span><span class="tenue lato-test">destro</span><b style="color:${COLORE_LATO.dx}">${ultima.dx && ultima.dx.valore !== '' ? numH(ultima.dx.valore) : '–'}</b> ${esc(u)}</span>
-        <span><span class="tenue lato-test">sinistro</span><b style="color:${COLORE_LATO.sx}">${ultima.sx && ultima.sx.valore !== '' ? numH(ultima.sx.valore) : '–'}</b> ${esc(u)}</span></span>`;
+      html += `<span class="valori-test"><span><span class="tenue lato-test">${pal(COLORE_LATO.dx)}destro</span><b>${ultima.dx && ultima.dx.valore !== '' ? numH(ultima.dx.valore) : '–'}</b> ${esc(u)}</span>
+        <span><span class="tenue lato-test">${pal(COLORE_LATO.sx)}sinistro</span><b>${ultima.sx && ultima.sx.valore !== '' ? numH(ultima.sx.valore) : '–'}</b> ${esc(u)}</span></span>`;
       if (prima) html += `<span class="tenue" style="display:block;margin-top:4px">il ${fmtGiornoBreve(prima.data)}: ${prima.dx ? numH(prima.dx.valore) : '–'} · ${prima.sx ? numH(prima.sx.valore) : '–'} ${esc(u)}</span>`;
     }
     html += `</button>`;
@@ -1915,10 +1925,10 @@ function disegnaAndamentoTest() {
     punti: prove.filter(p => p[lato] && p[lato].valore !== '' && !isNaN(num(p[lato].valore))).map(p => ({ t: giornoDa(p.data), y: num(p[lato].valore) })),
   }));
   html += `<div class="card"><div class="fila tenue" style="margin-bottom:6px"><span>${esc(u)}</span>
-      <span><span style="color:${COLORE_LATO.dx}">● destro</span> &nbsp; <span style="color:${COLORE_LATO.sx}">● sinistro</span></span></div>
+      <span>${pal(COLORE_LATO.dx)}destro &nbsp; ${pal(COLORE_LATO.sx)}sinistro</span></div>
     ${prove.length > 1 ? graficoLinee(serie, u) : '<p class="tenue">Il grafico compare dalla seconda prova.</p>'}</div>`;
   html += `<div class="card" style="padding:6px 8px"><table class="tabella">
-    <tr><th>Data</th><th style="color:${COLORE_LATO.dx}">dx</th><th style="color:${COLORE_LATO.sx}">sx</th><th>dolore dx · sx</th></tr>`;
+    <tr><th>Data</th><th>${pal(COLORE_LATO.dx)}dx</th><th>${pal(COLORE_LATO.sx)}sx</th><th>dolore dx · sx</th></tr>`;
   prove.forEach(p => {
     const dol = r => r && r.dolore !== '' ? numH(r.dolore) : '–';
     const note = [p.dx && p.dx.nota ? 'dx: ' + p.dx.nota : '', p.sx && p.sx.nota ? 'sx: ' + p.sx.nota : '', ...p.altri.map(r => `${r.lato || '?'}: ${fmtNum(r.valore)} ${r.nota || ''}`)].filter(Boolean);
@@ -1941,13 +1951,13 @@ function disegnaFormTest() {
   const u = unitaTest(b.tipo, vivi('Test').filter(r => r.tipo === b.tipo));
   const precedente = lato => proveDi(b.tipo).find(p => p.data < b.data && p[lato] && p[lato].valore !== '');
   let html = testata(b.modifica ? 'Modifica test' : 'Nuovo test', b.modifica ? 'torna-andamento' : 'torna-test') + `<div class="pila">`;
-  html += b.modifica ? `<div style="font-size:17px;font-weight:500">${esc(infoTest(b.tipo).nome)}</div>`
+  html += b.modifica ? `<div class="nome">${esc(infoTest(b.tipo).nome)}</div>`
     : `<div class="scelte" style="margin:0">${tipiTest().map(t => `<button class="scelta ${b.tipo === t ? 'si' : ''}" data-azione="bozza-test-tipo" data-valore="${esc(t)}">${esc(infoTest(t).breve)}</button>`).join('')}</div>`;
   html += `<div class="fila"><label class="tenue" for="t-data">Data</label><input class="testo" id="t-data" type="date" style="width:auto" value="${esc(b.data)}"></div>`;
   ['dx', 'sx'].forEach(lato => {
     const v = b[lato], prec = precedente(lato);
     html += `<div class="card">
-      <div class="fila"><span style="font-weight:500;color:${COLORE_LATO[lato]}">${lato === 'dx' ? 'Destro' : 'Sinistro'}</span>
+      <div class="fila"><span class="nome">${pal(COLORE_LATO[lato])}${lato === 'dx' ? 'Destro' : 'Sinistro'}</span>
         <span class="tenue">${prec ? `ultima volta ${valoreConUnita(prec[lato], u)} (${fmtGiornoBreve(prec.data)})` : ''}</span></div>
       <div class="riga-btn" style="margin-top:8px">
         <div><div class="tenue">${esc(u || 'valore')}</div><input class="num grande-test" inputmode="decimal" autocomplete="off" id="t-${lato}-valore" value="${esc(v.valore)}"></div>
@@ -2147,7 +2157,7 @@ function disegnaAllenamentoDelGiorno(g) {
       if (valori.length) righe.push(`<div class="dv-sola">${esc(es ? es.nome : 'Esercizio')} · ${valori.join(' · ')}</div>`);
     });
   });
-  return `<div class="sez-diario" style="color:var(--tenue)">Durante l'allenamento (sola lettura)</div>
+  return `<div class="sez-diario">Durante l'allenamento (sola lettura)</div>
     <div class="card">${righe.join('') || '<p class="tenue" style="margin:0">Nessun valore registrato durante l\'allenamento in questo giorno.</p>'}</div>`;
 }
 
@@ -2163,8 +2173,8 @@ const MISURE_DOLORI = [
   { titolo: 'Malleolo', area: 'caviglia', parole: ['malleolo'], campo: 'malleolo_dolore' },
   { titolo: 'Tendine d\'Achille', area: 'caviglia', parole: ['achille'], campo: 'achille_dolore' },
 ];
-const COLORI_DIARIO = ['#60a5fa', '#fbbf24', '#34d399', '#f472b6'];
-const COLORE_ALLENAMENTO = '#c4b5fd';
+const COLORI_DIARIO = ['#3b82f6', '#e8743b', '#b04fd0', '#e5e7eb'];
+const COLORE_ALLENAMENTO = '#0ea08f';
 
 const nomeCompletoVoce = c => [...new Set([c.sezione, c.etichetta].map(x => String(x || '').trim()).filter(Boolean))].join(' – ');
 /** I grafici possibili: quelli fissi (con le voci del Diario che corrispondono) più uno per ogni altra scala. */
@@ -2252,13 +2262,13 @@ function disegnaDolori() {
     const min = Math.min(0, ...m.voci.map(c => num(c.scala_min)).filter(v => !isNaN(v)));
     const max = Math.max(10, ...m.voci.map(c => num(c.scala_max)).filter(v => !isNaN(v)));
     html += `<div class="card"><h2>${esc(m.titolo)}</h2>
-      <div class="legenda">${serie.map(s => `<span style="color:${s.colore}">● ${esc(s.nome)}</span>`).join('')}</div>
+      <div class="legenda">${serie.map(s => `<span>${pal(s.colore)}${esc(s.nome)}</span>`).join('')}</div>
       ${graficoLinee(serie, '', { min, max })}</div>`;
   });
   if (!grafici) html += `<div class="vuoto-msg">Nessun valore registrato in questo periodo.</div>`;
   if (perGiorno.size) {
     html += `<div class="card"><h2>Giorno per giorno</h2>${[...perGiorno.keys()].sort().reverse().map(g => `<div class="dol-giorno">
-      <div class="tenue">${fmtGiornoDiario(g)}</div>${perGiorno.get(g).map(x => `<div><span style="color:${x.colore}">●</span> ${esc(x.misura)} · ${esc(x.fonte)}${x.esercizio ? ' (' + esc(x.esercizio) + ')' : ''}: <b>${x.valore != null ? numH(x.valore) : '–'}</b>${x.nota ? ` <span class="tenue">«${esc(x.nota)}»</span>` : ''}</div>`).join('')}</div>`).join('')}</div>
+      <div class="tenue">${fmtGiornoDiario(g)}</div>${perGiorno.get(g).map(x => `<div>${pal(x.colore)}${esc(x.misura)} · ${esc(x.fonte)}${x.esercizio ? ' (' + esc(x.esercizio) + ')' : ''}: <b>${x.valore != null ? numH(x.valore) : '–'}</b>${x.nota ? ` <span class="tenue">«${esc(x.nota)}»</span>` : ''}</div>`).join('')}</div>`).join('')}</div>
       <p class="tenue" style="margin:0 4px">Se in un giorno più esercizi hanno un valore, il grafico mostra il più alto.</p>`;
   }
   return html + `</div>`;
@@ -3020,6 +3030,8 @@ const AZIONI = {
     if (riempita || (es && (es.tipo === 'durata' || es.tipo === 'peso_durata'))) { disegna(); return; } // valori nuovi o «Avvia serie»
     const r = document.querySelector(`.serie[data-id="${CSS.escape(s.id)}"]`);
     if (r) r.classList.toggle('fatta', s.fatta === SI);
+    const tratto = document.querySelector(`[data-tratto="${CSS.escape(s.id)}"]`);
+    if (tratto) tratto.classList.toggle('si', s.fatta === SI);
   },
   'comprimi-es': el => { impostaCompresso(el.dataset.id, !compresso(el.dataset.id)); disegna(); },
 
